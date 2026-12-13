@@ -138,9 +138,10 @@ Important ordering guarantees:
 - Named AI services before the generic AI chat fallback
 - Mainland company sets (ByteDance, Alibaba, Tencent, Baidu, NetEase) to
   `DIRECT` after every service rule: the `cn` set omits their SDK and
-  infrastructure domains (e.g. `snssdk.com`), while overseas flagships
-  inside those sets (e.g. `tiktok.com`) are claimed by their service group
-  first
+  infrastructure domains (e.g. `snssdk.com`). Their overseas arms stay
+  proxied: the `@!cn` subdivisions and flagship overseas domains
+  (Lark, AliExpress, Lazada, WeChat, Tencent Cloud intl) are pinned to
+  `Proxy` first, and `tiktok.com` is claimed by the TikTok group
 - `MATCH,Final`
 
 ## Icons

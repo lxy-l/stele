@@ -506,6 +506,10 @@ function buildRuleProviders(format = SETTINGS.providerFormat) {
     RS_Tencent: domain("tencent"),
     RS_Baidu: domain("baidu"),
     RS_Netease: domain("netease"),
+    RS_ByteDanceIntl: domain("bytedance@!cn"),
+    RS_AlibabaIntl: domain("alibaba@!cn"),
+    RS_TencentIntl: domain("tencent@!cn"),
+    RS_NeteaseIntl: domain("netease@!cn"),
   };
 }
 
@@ -649,6 +653,21 @@ function buildRules(hasRegionGroups = true, customRules = []) {
     // so this only pins the handful of leftover Bilibili domains to DIRECT.
     "RULE-SET,RS_BiliIntl,BiliIntl",
     "RULE-SET,RS_Bilibili,DIRECT",
+
+    // Overseas arms of mainland majors stay proxied: the @!cn subdivisions
+    // (capcut/coze, AliExpress RU, WeTV, overseas cloud regions) plus the
+    // flagship overseas domains upstream has not tagged @!cn yet. These
+    // must precede the company DIRECT rules below.
+    "RULE-SET,RS_ByteDanceIntl,Proxy",
+    "RULE-SET,RS_AlibabaIntl,Proxy",
+    "RULE-SET,RS_TencentIntl,Proxy",
+    "RULE-SET,RS_NeteaseIntl,Proxy",
+    "DOMAIN-SUFFIX,larksuite.com,Proxy",
+    "DOMAIN-SUFFIX,larkoffice.com,Proxy",
+    "DOMAIN-SUFFIX,aliexpress.com,Proxy",
+    "DOMAIN-SUFFIX,lazada.com,Proxy",
+    "DOMAIN-SUFFIX,wechat.com,Proxy",
+    "DOMAIN-SUFFIX,tencentcloud.com,Proxy",
 
     // Mainland company sets: the cn set omits SDK/infrastructure domains of
     // domestic majors (snssdk.com and kin live in the bytedance set), so

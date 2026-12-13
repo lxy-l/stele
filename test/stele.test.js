@@ -370,14 +370,14 @@ assert.throws(
 // Rule providers download through the Proxy group, with staggered intervals.
 {
   const providers = Object.values(buildRuleProviders());
-  assert.equal(providers.length, 42);
+  assert.equal(providers.length, 46);
   for (const provider of providers) {
     assert.equal(provider.proxy, GROUP.proxy);
   }
   const intervals = providers.map((provider) => provider.interval);
   assert.equal(new Set(intervals).size, intervals.length);
   assert.equal(Math.min(...intervals), 86400);
-  assert.equal(Math.max(...intervals), 86400 + 41 * 300);
+  assert.equal(Math.max(...intervals), 86400 + 45 * 300);
 }
 
 // AdBlock defaults to REJECT, can be switched off with DIRECT, and its rule
@@ -472,6 +472,16 @@ assert.throws(
     assert(index > tiktok, `${name} must follow the TikTok rule`);
     assert(index < rules.indexOf("RULE-SET,RS_CNIP,DIRECT,no-resolve"));
     assert(output["rule-providers"][name], `${name} provider missing`);
+  }
+  // Overseas arms stay proxied and precede the company DIRECT rules.
+  const bytedance = rules.indexOf("RULE-SET,RS_ByteDance,DIRECT");
+  for (const name of ["RS_ByteDanceIntl", "RS_AlibabaIntl", "RS_TencentIntl", "RS_NeteaseIntl"]) {
+    const index = rules.indexOf(`RULE-SET,${name},Proxy`);
+    assert(index !== -1 && index < bytedance, `${name} must proxy before company DIRECT`);
+  }
+  for (const domain of ["larksuite.com", "aliexpress.com", "lazada.com", "wechat.com"]) {
+    const index = rules.indexOf(`DOMAIN-SUFFIX,${domain},Proxy`);
+    assert(index !== -1 && index < bytedance, `${domain} must proxy before company DIRECT`);
   }
 }
 
