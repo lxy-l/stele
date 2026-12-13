@@ -1,4 +1,4 @@
-// Version: 2026.12.13.1639
+// Version: 2026.12.14.0443
 // Stele for Hako — routing-only post-merge override.
 //
 // Owns:    proxy-groups, rule-providers, rules. Custom rules supplied via a
@@ -615,6 +615,11 @@ function buildRules(hasRegionGroups = true, customRules = []) {
     ...AD_ALLOWLIST.map(([domain, target]) => `DOMAIN-SUFFIX,${domain},${target}`),
     `RULE-SET,RS_Ads,${GROUP.adBlock}`,
 
+    // iCloud Mail's IMAP/SMTP hosts CNAME to mail.me.com.akadns.net, which
+    // no rule set lists (me.com is in the apple set, akadns.net is not), so
+    // mail sync fell through to MATCH. Pin the exact Akamai suffix only;
+    // akadns.net as a whole serves many unrelated customers.
+    "DOMAIN-SUFFIX,mail.me.com.akadns.net,Apple",
     // Preserve the Apple service identity even when its DNS/CDN points to Cloudflare.
     `RULE-SET,RS_Apple,Apple`,
     `RULE-SET,RS_AppleIP,Apple,no-resolve`,

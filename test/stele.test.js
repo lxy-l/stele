@@ -480,6 +480,7 @@ assert.throws(
     assert(index !== -1 && index < bytedance, `${name} must proxy before RS_CNDomain`);
   }
   assert(rules.indexOf("RULE-SET,RS_BiliIntl,BiliIntl") < bytedance, "BiliIntl must precede RS_CNDomain");
+  assert(rules.includes("DOMAIN-SUFFIX,mail.me.com.akadns.net,Apple"), "iCloud Mail akadns pin missing");
   // Overseas flagships that work direct from the mainland stay unpinned.
   for (const domain of ["larksuite.com", "aliexpress.com", "lazada.com", "wechat.com"]) {
     assert(!rules.includes(`DOMAIN-SUFFIX,${domain},Proxy`), `${domain} must not be pinned to Proxy`);
