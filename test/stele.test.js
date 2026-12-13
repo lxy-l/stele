@@ -474,14 +474,15 @@ assert.throws(
     assert(output["rule-providers"][name], `${name} provider missing`);
   }
   // Overseas arms stay proxied and precede the company DIRECT rules.
-  const bytedance = rules.indexOf("RULE-SET,RS_ByteDance,DIRECT");
+  const bytedance = rules.indexOf("RULE-SET,RS_CNDomain,DIRECT");
   for (const name of ["RS_ByteDanceIntl", "RS_AlibabaIntl", "RS_TencentIntl", "RS_NeteaseIntl"]) {
     const index = rules.indexOf(`RULE-SET,${name},Proxy`);
-    assert(index !== -1 && index < bytedance, `${name} must proxy before company DIRECT`);
+    assert(index !== -1 && index < bytedance, `${name} must proxy before RS_CNDomain`);
   }
+  assert(rules.indexOf("RULE-SET,RS_BiliIntl,BiliIntl") < bytedance, "BiliIntl must precede RS_CNDomain");
   for (const domain of ["larksuite.com", "aliexpress.com", "lazada.com", "wechat.com"]) {
     const index = rules.indexOf(`DOMAIN-SUFFIX,${domain},Proxy`);
-    assert(index !== -1 && index < bytedance, `${domain} must proxy before company DIRECT`);
+    assert(index !== -1 && index < bytedance, `${domain} must proxy before RS_CNDomain`);
   }
 }
 
