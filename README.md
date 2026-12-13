@@ -138,10 +138,12 @@ Important ordering guarantees:
 - Named AI services before the generic AI chat fallback
 - Mainland company sets (ByteDance, Alibaba, Tencent, Baidu, NetEase) to
   `DIRECT` after every service rule: the `cn` set omits their SDK and
-  infrastructure domains (e.g. `snssdk.com`). Their overseas arms stay
-  proxied: the `@!cn` subdivisions and flagship overseas domains
-  (Lark, AliExpress, Lazada, WeChat, Tencent Cloud intl) are pinned to
-  `Proxy` first, and `tiktok.com` is claimed by the TikTok group
+  infrastructure domains (e.g. `snssdk.com`). Their overseas arms
+  that region-lock mainland IPs stay proxied: the `@!cn` subdivisions
+  are pinned to `Proxy` before the `cn` set (which itself lists some
+  overseas domains), and `tiktok.com` is claimed by the TikTok group.
+  Overseas flagships that work direct from the mainland (Lark,
+  AliExpress, Lazada, WeChat, Tencent Cloud intl) are not pinned
 - `MATCH,Final`
 
 ## Icons
@@ -233,7 +235,7 @@ Both can coexist. A region group keeps its inline members and adds provider memb
 For an immutable pin, use a commit SHA instead of `main`, for example:
 
 ```text
-https://raw.githubusercontent.com/lxy-l/stele/c96e6a9b37d4519fb66bc2659d85fa63ff52542a/JS/Stele.js
+https://raw.githubusercontent.com/lxy-l/stele/25cb2e034d610b355453e32e3f01f71e7767f1aa/JS/Stele.js
 ```
 
 ## Security
