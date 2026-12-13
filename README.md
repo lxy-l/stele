@@ -136,6 +136,11 @@ Important ordering guarantees:
 - PrimeVideo before Amazon
 - BiliIntl before the Bilibili domain rule, which only pins the remaining Bilibili domains to `DIRECT`
 - Named AI services before the generic AI chat fallback
+- Mainland company sets (ByteDance, Alibaba, Tencent, Baidu, NetEase) to
+  `DIRECT` after every service rule: the `cn` set omits their SDK and
+  infrastructure domains (e.g. `snssdk.com`), while overseas flagships
+  inside those sets (e.g. `tiktok.com`) are claimed by their service group
+  first
 - `MATCH,Final`
 
 ## Icons
