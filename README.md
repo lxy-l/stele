@@ -233,7 +233,7 @@ Both can coexist. A region group keeps its inline members and adds provider memb
 For an immutable pin, use a commit SHA instead of `main`, for example:
 
 ```text
-https://raw.githubusercontent.com/lxy-l/stele/11b18fc53de701b6949c8d3d8246c683e889426d/JS/Stele.js
+https://raw.githubusercontent.com/lxy-l/stele/c96e6a9b37d4519fb66bc2659d85fa63ff52542a/JS/Stele.js
 ```
 
 ## Security
