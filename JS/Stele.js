@@ -630,23 +630,18 @@ function buildRules(hasRegionGroups = true, customRules = []) {
     "RULE-SET,RS_TelegramIP,Telegram,no-resolve",
     "RULE-SET,RS_X,X",
     "RULE-SET,RS_CloudflareCN,Cloudflare CN",
-    // Overseas arms of mainland majors stay proxied: the @!cn subdivisions
-    // (capcut/coze, AliExpress RU, WeTV, overseas cloud regions) plus the
-    // flagship overseas domains upstream has not tagged @!cn yet. These
-    // must precede RS_CNDomain: the cn set itself lists larksuite.com,
-    // aliexpress.com, lazada.com, wechat.com, tencentcloud.com and kin, so
-    // a pin placed after it would never be reached. BiliIntl sits here for
-    // the same reason (biliintl.com is in the cn set).
+    // Overseas arms of mainland majors that region-lock mainland IPs stay
+    // proxied: the @!cn subdivisions (capcut/coze and other overseas AI,
+    // WeTV, overseas cloud regions). These must precede RS_CNDomain: the
+    // cn set itself lists coze.com and biliintl.com, so a pin placed after
+    // it would never be reached; BiliIntl sits here for the same reason.
+    // Overseas flagships that work direct from the mainland (Lark,
+    // AliExpress, Lazada, WeChat, Tencent Cloud intl) are deliberately not
+    // pinned: they fall through to the cn/company DIRECT rules below.
     "RULE-SET,RS_ByteDanceIntl,Proxy",
     "RULE-SET,RS_AlibabaIntl,Proxy",
     "RULE-SET,RS_TencentIntl,Proxy",
     "RULE-SET,RS_NeteaseIntl,Proxy",
-    "DOMAIN-SUFFIX,larksuite.com,Proxy",
-    "DOMAIN-SUFFIX,larkoffice.com,Proxy",
-    "DOMAIN-SUFFIX,aliexpress.com,Proxy",
-    "DOMAIN-SUFFIX,lazada.com,Proxy",
-    "DOMAIN-SUFFIX,wechat.com,Proxy",
-    "DOMAIN-SUFFIX,tencentcloud.com,Proxy",
     "RULE-SET,RS_BiliIntl,BiliIntl",
 
     "RULE-SET,RS_CNDomain,DIRECT",

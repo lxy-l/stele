@@ -480,9 +480,9 @@ assert.throws(
     assert(index !== -1 && index < bytedance, `${name} must proxy before RS_CNDomain`);
   }
   assert(rules.indexOf("RULE-SET,RS_BiliIntl,BiliIntl") < bytedance, "BiliIntl must precede RS_CNDomain");
+  // Overseas flagships that work direct from the mainland stay unpinned.
   for (const domain of ["larksuite.com", "aliexpress.com", "lazada.com", "wechat.com"]) {
-    const index = rules.indexOf(`DOMAIN-SUFFIX,${domain},Proxy`);
-    assert(index !== -1 && index < bytedance, `${domain} must proxy before RS_CNDomain`);
+    assert(!rules.includes(`DOMAIN-SUFFIX,${domain},Proxy`), `${domain} must not be pinned to Proxy`);
   }
 }
 

@@ -139,9 +139,11 @@ Important ordering guarantees:
 - Mainland company sets (ByteDance, Alibaba, Tencent, Baidu, NetEase) to
   `DIRECT` after every service rule: the `cn` set omits their SDK and
   infrastructure domains (e.g. `snssdk.com`). Their overseas arms stay
-  proxied: the `@!cn` subdivisions and flagship overseas domains
-  (Lark, AliExpress, Lazada, WeChat, Tencent Cloud intl) are pinned to
-  `Proxy` first, and `tiktok.com` is claimed by the TikTok group
+  that region-lock mainland IPs stay proxied: the `@!cn` subdivisions
+  are pinned to `Proxy` before the `cn` set (which itself lists some
+  overseas domains), and `tiktok.com` is claimed by the TikTok group.
+  Overseas flagships that work direct from the mainland (Lark,
+  AliExpress, Lazada, WeChat, Tencent Cloud intl) are not pinned
 - `MATCH,Final`
 
 ## Icons
