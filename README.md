@@ -136,6 +136,12 @@ Important ordering guarantees:
 - PrimeVideo before Amazon
 - BiliIntl before the Bilibili domain rule, which only pins the remaining Bilibili domains to `DIRECT`
 - Named AI services before the generic AI chat fallback
+- Mainland company sets (ByteDance, Alibaba, Tencent, Baidu, NetEase) to
+  `DIRECT` after every service rule: the `cn` set omits their SDK and
+  infrastructure domains (e.g. `snssdk.com`). Their overseas arms stay
+  proxied: the `@!cn` subdivisions and flagship overseas domains
+  (Lark, AliExpress, Lazada, WeChat, Tencent Cloud intl) are pinned to
+  `Proxy` first, and `tiktok.com` is claimed by the TikTok group
 - `MATCH,Final`
 
 ## Icons

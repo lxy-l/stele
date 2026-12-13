@@ -1,4 +1,4 @@
-// Version: 2026.12.11.1218
+// Version: 2026.12.13.1629
 // Stele for Hako — routing-only post-merge override.
 //
 // Owns:    proxy-groups, rule-providers, rules. Custom rules supplied via a
@@ -501,6 +501,15 @@ function buildRuleProviders(format = SETTINGS.providerFormat) {
     RS_Ads: domain("category-ads-all"),
     RS_CNDomain: domain("cn"),
     RS_CNIP: ip("cn"),
+    RS_ByteDance: domain("bytedance"),
+    RS_Alibaba: domain("alibaba"),
+    RS_Tencent: domain("tencent"),
+    RS_Baidu: domain("baidu"),
+    RS_Netease: domain("netease"),
+    RS_ByteDanceIntl: domain("bytedance@!cn"),
+    RS_AlibabaIntl: domain("alibaba@!cn"),
+    RS_TencentIntl: domain("tencent@!cn"),
+    RS_NeteaseIntl: domain("netease@!cn"),
   };
 }
 
@@ -644,6 +653,32 @@ function buildRules(hasRegionGroups = true, customRules = []) {
     // so this only pins the handful of leftover Bilibili domains to DIRECT.
     "RULE-SET,RS_BiliIntl,BiliIntl",
     "RULE-SET,RS_Bilibili,DIRECT",
+
+    // Overseas arms of mainland majors stay proxied: the @!cn subdivisions
+    // (capcut/coze, AliExpress RU, WeTV, overseas cloud regions) plus the
+    // flagship overseas domains upstream has not tagged @!cn yet. These
+    // must precede the company DIRECT rules below.
+    "RULE-SET,RS_ByteDanceIntl,Proxy",
+    "RULE-SET,RS_AlibabaIntl,Proxy",
+    "RULE-SET,RS_TencentIntl,Proxy",
+    "RULE-SET,RS_NeteaseIntl,Proxy",
+    "DOMAIN-SUFFIX,larksuite.com,Proxy",
+    "DOMAIN-SUFFIX,larkoffice.com,Proxy",
+    "DOMAIN-SUFFIX,aliexpress.com,Proxy",
+    "DOMAIN-SUFFIX,lazada.com,Proxy",
+    "DOMAIN-SUFFIX,wechat.com,Proxy",
+    "DOMAIN-SUFFIX,tencentcloud.com,Proxy",
+
+    // Mainland company sets: the cn set omits SDK/infrastructure domains of
+    // domestic majors (snssdk.com and kin live in the bytedance set), so
+    // those fell through to MATCH. Placed after every service rule, so
+    // overseas flagships inside these sets (tiktok.com in bytedance) are
+    // claimed by their service group first; what remains is domestic.
+    "RULE-SET,RS_ByteDance,DIRECT",
+    "RULE-SET,RS_Alibaba,DIRECT",
+    "RULE-SET,RS_Tencent,DIRECT",
+    "RULE-SET,RS_Baidu,DIRECT",
+    "RULE-SET,RS_Netease,DIRECT",
 
     // Catch non-CN AI chat domains not already claimed by a named service.
     "RULE-SET,RS_AIChat,Proxy",

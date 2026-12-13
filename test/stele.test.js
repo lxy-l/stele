@@ -370,14 +370,14 @@ assert.throws(
 // Rule providers download through the Proxy group, with staggered intervals.
 {
   const providers = Object.values(buildRuleProviders());
-  assert.equal(providers.length, 37);
+  assert.equal(providers.length, 46);
   for (const provider of providers) {
     assert.equal(provider.proxy, GROUP.proxy);
   }
   const intervals = providers.map((provider) => provider.interval);
   assert.equal(new Set(intervals).size, intervals.length);
   assert.equal(Math.min(...intervals), 86400);
-  assert.equal(Math.max(...intervals), 86400 + 36 * 300);
+  assert.equal(Math.max(...intervals), 86400 + 45 * 300);
 }
 
 // AdBlock defaults to REJECT, can be switched off with DIRECT, and its rule
@@ -459,6 +459,30 @@ assert.throws(
     () => main({ proxies: [proxy("US-01")], "stele-rules": "DOMAIN,x.com,DIRECT" }),
     /must be a list/,
   );
+}
+
+// Mainland company sets route DIRECT, after the TikTok rule so overseas
+// flagships inside them (tiktok.com in bytedance) stay with their group.
+{
+  const output = main({ proxies: [proxy("US-01")] });
+  const rules = output.rules;
+  const tiktok = rules.indexOf("RULE-SET,RS_TikTok,TikTok");
+  for (const name of ["RS_ByteDance", "RS_Alibaba", "RS_Tencent", "RS_Baidu", "RS_Netease"]) {
+    const index = rules.indexOf(`RULE-SET,${name},DIRECT`);
+    assert(index > tiktok, `${name} must follow the TikTok rule`);
+    assert(index < rules.indexOf("RULE-SET,RS_CNIP,DIRECT,no-resolve"));
+    assert(output["rule-providers"][name], `${name} provider missing`);
+  }
+  // Overseas arms stay proxied and precede the company DIRECT rules.
+  const bytedance = rules.indexOf("RULE-SET,RS_ByteDance,DIRECT");
+  for (const name of ["RS_ByteDanceIntl", "RS_AlibabaIntl", "RS_TencentIntl", "RS_NeteaseIntl"]) {
+    const index = rules.indexOf(`RULE-SET,${name},Proxy`);
+    assert(index !== -1 && index < bytedance, `${name} must proxy before company DIRECT`);
+  }
+  for (const domain of ["larksuite.com", "aliexpress.com", "lazada.com", "wechat.com"]) {
+    const index = rules.indexOf(`DOMAIN-SUFFIX,${domain},Proxy`);
+    assert(index !== -1 && index < bytedance, `${domain} must proxy before company DIRECT`);
+  }
 }
 
 console.log("Stele tests passed");
