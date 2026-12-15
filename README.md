@@ -53,9 +53,9 @@ There is no separate Global-Auto, Global-Fallback, All-Nodes or PROXY-Gate group
 
 ```text
 Apple Push
-├── DIRECT
-├── Proxy
 ├── APNs-Fallback
+├── Proxy
+├── DIRECT
 ├── CN
 ├── US
 ├── JP
@@ -64,7 +64,13 @@ Apple Push
 ```
 
 Apple Push also lists each available region for direct selection. `APNs-Fallback` checks
-`CN -> US -> JP -> SG -> Other -> DIRECT` in order and uses Mihomo `fallback`.
+`US -> JP -> SG -> Other -> CN -> DIRECT` in order and uses Mihomo `fallback`:
+non-mainland exits first, because mainland-China APNs selectively fails to
+deliver pushes for some overseas apps (Telegram, X, ...), while `CN`/`DIRECT`
+remain last resorts so domestic push survives a full proxy outage. Bare-IP
+APNs connections on Apple's official APNs ranges and the
+`courier-push-apple.com.akadns.net` CNAME target are claimed by Apple Push
+before the general Apple IP rule.
 
 ### AdBlock
 
@@ -235,7 +241,7 @@ Both can coexist. A region group keeps its inline members and adds provider memb
 For an immutable pin, use a commit SHA instead of `main`, for example:
 
 ```text
-https://raw.githubusercontent.com/lxy-l/stele/27854a41f62cdcdc041cc0b2aef339a1b0d4cadb/JS/Stele.js
+https://raw.githubusercontent.com/lxy-l/stele/1d0719e42b4847eff63eda5df4061825f13786c5/JS/Stele.js
 ```
 
 ## Security

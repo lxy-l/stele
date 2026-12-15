@@ -55,9 +55,9 @@ APNs remains independently controllable:
 *.push.apple.com
         ↓
 Apple Push
-├── DIRECT
-├── Proxy
 ├── APNs-Fallback
+├── Proxy
+├── DIRECT
 ├── CN
 ├── US
 ├── JP
@@ -65,13 +65,26 @@ Apple Push
 └── Other
 ```
 
-Apple Push lists each available region as a direct selection. `APNs-Fallback`
-checks the available regions in this order, then tries `DIRECT`:
+Apple Push lists each available region as a direct selection and defaults to
+`APNs-Fallback`, which checks exits in this order with Mihomo `fallback`
+semantics:
 
-`CN -> US -> JP -> SG -> Other -> DIRECT`
+`US -> JP -> SG -> Other -> CN -> DIRECT`
 
-with Mihomo `fallback` semantics. It is a backup path, not a generic
-all-node failover pool.
+Non-mainland exits come first: since ~2026-05, mainland-China APNs
+selectively fails to deliver pushes for some overseas apps (Telegram, X,
+Reddit, Facebook) while domestic apps push fine, and a non-mainland egress
+restores them. `CN` merges mainland with HK/TW, so it cannot guarantee a
+non-mainland exit and sits with `DIRECT` as a last resort. The health check
+only proves an exit is alive; it cannot prove APNs delivery.
+
+The rule block claims every APNs form before `RS_AppleIP`: the
+`push.apple.com` domain, its exact Akamai CNAME suffix
+`courier-push-apple.com.akadns.net` (never bare `akadns.net`), and bare-IP
+connections on Apple's official APNs ranges (support article 102266) with
+`no-resolve`, so domain connections never trigger a lookup just to test
+them. No `AND`/`DST-PORT` wrapper: a logic rule cannot carry `no-resolve`
+for its IP sub-rule, so it would resolve domains at this early position.
 
 ## Service policies
 
