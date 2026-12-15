@@ -128,21 +128,23 @@ function ruleIndex(prefix) {
     proxies: [proxy("JP-01"), proxy("SG-01"), proxy("US-01"), proxy("CN-01"), proxy("DE-01")],
   });
   assert.deepEqual(groupByName(output, GROUP.applePush).proxies, [
-    "DIRECT",
-    GROUP.proxy,
     GROUP.apnsFallback,
+    GROUP.proxy,
+    "DIRECT",
     "CN",
     "US",
     "JP",
     "SG",
     "Other",
   ]);
+  // Non-mainland exits first: mainland APNs selectively drops overseas-app
+  // pushes, so CN and DIRECT are last resorts only.
   assert.deepEqual(groupByName(output, GROUP.apnsFallback).proxies, [
-    "CN",
     "US",
     "JP",
     "SG",
     "Other",
+    "CN",
     "DIRECT",
   ]);
   assert.equal(groupByName(output, GROUP.apnsFallback).type, "fallback");
@@ -165,6 +167,11 @@ function ruleIndex(prefix) {
 
 {
   assert(ruleIndex("DOMAIN-SUFFIX,push.apple.com") < ruleIndex("RULE-SET,RS_Apple,"));
+  // Every APNs form (domain, Akamai CNAME target, bare IP on the official
+  // ranges) must be claimed before RS_AppleIP can hand it to the Apple group.
+  assert(ruleIndex("DOMAIN-SUFFIX,courier-push-apple.com.akadns.net") < ruleIndex("RULE-SET,RS_AppleIP,"));
+  assert(ruleIndex("IP-CIDR,17.57.144.0/22,") < ruleIndex("RULE-SET,RS_AppleIP,"));
+  assert(ruleIndex("IP-CIDR,17.57.144.0/22,") < ruleIndex("RULE-SET,RS_Ads,"));
   assert(ruleIndex("RULE-SET,RS_YouTube,") < ruleIndex("RULE-SET,RS_Google,"));
   assert(ruleIndex("RULE-SET,RS_PrimeVideo,") < ruleIndex("RULE-SET,RS_Amazon,"));
   // RS_CNDomain is the CN catch-all and sits above the service rules, so a

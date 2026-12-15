@@ -1,4 +1,4 @@
-// Version: 2026.12.14.0443
+// Version: 2026.12.15.0904
 // Stele for Hako — routing-only post-merge override.
 //
 // Owns:    proxy-groups, rule-providers, rules. Custom rules supplied via a
@@ -84,6 +84,30 @@ const AD_ALLOWLIST = Object.freeze([
 ]);
 
 const REGION_ORDER = Object.freeze(["CN", "US", "JP", "SG", "Other"]);
+
+// APNs egress order for the fallback group: non-mainland exits first. Since
+// ~2026-05, mainland-China APNs selectively fails to deliver pushes for some
+// overseas apps (Telegram, X, ...) while domestic apps push fine; routing
+// APNs through a non-mainland exit restores them. CN (which merges mainland
+// with HK/TW) and DIRECT stay as last resorts so domestic push still works
+// when every proxy is down. The health check only proves an exit is alive;
+// it cannot prove APNs delivery.
+const APNS_ORDER = Object.freeze(["US", "JP", "SG", "Other", "CN", "DIRECT"]);
+
+// Apple's official APNs address ranges (support article 102266). Bare-IP
+// APNs connections carry no domain, so without these they fall into
+// RS_AppleIP and follow the general Apple group instead of Apple Push.
+const APNS_RANGES = Object.freeze([
+  "17.249.0.0/16",
+  "17.252.0.0/16",
+  "17.57.144.0/22",
+  "17.188.128.0/18",
+  "17.188.20.0/23",
+  "2620:149:a44::/48",
+  "2403:300:a42::/48",
+  "2403:300:a51::/48",
+  "2a01:b740:a42::/48",
+]);
 
 const REGIONS = Object.freeze([
   {
@@ -346,7 +370,7 @@ function buildGeneratedGroups(regionGroups) {
     icon: icon(GROUP.final),
   };
 
-  const apnsTargets = filterTargets([...REGION_ORDER, "DIRECT"], availableSet);
+  const apnsTargets = filterTargets(APNS_ORDER, availableSet);
   const apnsFallback = makeFallbackGroup(
     GROUP.apnsFallback,
     apnsTargets.length > 0 ? apnsTargets : [GROUP.proxy],
@@ -356,7 +380,7 @@ function buildGeneratedGroups(regionGroups) {
     name: GROUP.applePush,
     type: "select",
     proxies: filterTargets(
-      ["DIRECT", GROUP.proxy, GROUP.apnsFallback, ...REGION_ORDER],
+      [GROUP.apnsFallback, GROUP.proxy, "DIRECT", ...REGION_ORDER],
       availableSet,
     ),
     icon: icon(GROUP.applePush),
@@ -571,7 +595,20 @@ function buildRules(hasRegionGroups = true, customRules = []) {
     // service routing, including the Apple exceptions below).
     ...customRules,
 
+    // APNs: domain form, its Akamai CNAME target (exact suffix only --
+    // akadns.net as a whole serves many unrelated customers), and bare-IP
+    // form on the official APNs ranges. no-resolve keeps domain connections
+    // from triggering a lookup just to test these; they only claim
+    // connections that arrive as bare IPs. (No AND/DST-PORT wrapper: a
+    // logic rule cannot carry no-resolve for its IP sub-rule, so it would
+    // resolve domains at this early position.)
+    // The whole block precedes RS_AppleIP so the Apple group's selection
+    // can never strand push on a mainland egress.
     "DOMAIN-SUFFIX,push.apple.com,Apple Push",
+    "DOMAIN-SUFFIX,courier-push-apple.com.akadns.net,Apple Push",
+    ...APNS_RANGES.map(
+      (range) => `IP-CIDR,${range},Apple Push,no-resolve`,
+    ),
 
     // Apple AI / Private Relay exceptions precede the general Apple and vendor/CDN rules.
     // Keep these host-specific: broad iCloud, apple-dns.net, or ls.apple.com rules
