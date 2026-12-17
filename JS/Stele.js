@@ -636,6 +636,11 @@ function buildRules(hasRegionGroups = true, customRules = []) {
     `DOMAIN,mask-t.apple-dns.net,${GROUP.appleAI}`,
     `DOMAIN,mask.apple-dns.net,${GROUP.appleAI}`,
     `DOMAIN,apple-relay.mask.apple-dns.net,${GROUP.appleAI}`,
+    // Private Cloud Compute blind-signature issuer and inference gateway.
+    // RS_Apple's +.apple.com would otherwise claim these for the Apple group.
+    `DOMAIN-SUFFIX,issuer.apple.com,${GROUP.appleAI}`,
+    `DOMAIN,ropes.apple.com,${GROUP.appleAI}`,
+    `DOMAIN-SUFFIX,app.apple.com,${GROUP.appleAI}`,
     `DOMAIN,gateway.icloud.com,${GROUP.appleAI}`,
     `DOMAIN,probe.icloud.com,${GROUP.appleAI}`,
     `DOMAIN,pong.icloud.com,${GROUP.appleAI}`,
