@@ -397,7 +397,7 @@ assert.throws(
 {
   const output = main({ proxies: [proxy("US-01"), proxy("JP-01")] });
   const adBlock = groupByName(output, GROUP.adBlock);
-  assert.deepEqual(adBlock.proxies, ["REJECT", "Proxy", "DIRECT"]);
+  assert.deepEqual(adBlock.proxies, ["REJECT", "REJECT-DROP", "Proxy", "DIRECT"]);
   assert.match(adBlock.icon, /\/assets\/icons\/png\/shield-ban\.png$/);
   assert.equal(output["proxy-groups"].at(-1).name, GROUP.webrtc);
   const providers = buildRuleProviders();
