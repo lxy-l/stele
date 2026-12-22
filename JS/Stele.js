@@ -1,4 +1,4 @@
-// Version: 2026.12.23.0626
+// Version: 2026.12.23.0635
 // Stele for Hako — routing-only post-merge override.
 //
 // Owns:    proxy-groups, rule-providers, rules. Custom rules supplied via a
@@ -224,7 +224,13 @@ function main(config) {
   const proxies = normalizeProxies(config.proxies, providerNames.length > 0);
   const proxyNames = resolveDuplicateNames(proxies);
 
-  const usableNames = proxyNames.filter((name) => !INFO_NODE_RE.test(name));
+  const usableNames = proxyNames.filter((name) => {
+    if (!INFO_NODE_RE.test(name)) return true;
+    // The info-node pattern matches bare words (update/reset/...), so a real
+    // node can be excluded by accident. Warn instead of dropping silently.
+    console.warn(`[Stele] node ${JSON.stringify(name)} looks like an info entry, excluded from region groups`);
+    return false;
+  });
 
   // Nothing to route with. Returning the profile untouched is safer than
   // emitting empty groups, which mihomo refuses to load and which would leave
@@ -263,7 +269,7 @@ function main(config) {
   fixed.rules = buildRules(regionGroups.length > 0, customRules);
 
   validateDialerProxyReferences(proxies, fixed["proxy-groups"], proxyNames);
-  validateGroupReferences(fixed["proxy-groups"], proxyNames, config["proxy-providers"]);
+  validateGroupReferences(fixed["proxy-groups"], proxyNames, config["proxy-providers"], preservedGroups);
   validateRules(fixed.rules, fixed["proxy-groups"], fixed["rule-providers"], proxyNames);
 
   return fixed;
@@ -540,6 +546,37 @@ function buildRuleProviders(format = SETTINGS.providerFormat) {
   };
 }
 
+// A rule is TYPE,payload,target[,no-resolve] (MATCH,target is the one
+// exception). The payload itself may contain commas -- logic rules wrap
+// sub-rules in parentheses, PROCESS-NAME paths can carry commas -- so the
+// target is always the trailing segment, or the one before a trailing
+// no-resolve. Anything shorter is malformed and would make the core refuse
+// the whole profile at load time; fail here instead, where the message can
+// name the offending rule.
+function assertRuleForm(segments, label) {
+  const malformed = () => {
+    throw new Error(`${label} is not a well-formed rule: ${segments.join(",")}`);
+  };
+  if (!segments[0]) malformed();
+  if (segments[0] === "MATCH") {
+    if (segments.length !== 2 || !segments[1]) malformed();
+    return;
+  }
+  const body = segments[segments.length - 1].toLowerCase() === "no-resolve"
+    ? segments.slice(0, -1)
+    : segments;
+  if (body.length < 3 || !body[body.length - 1]) malformed();
+  if (body.slice(1, -1).join(",") === "") malformed();
+}
+
+function ruleTarget(segments) {
+  if (segments[0] === "MATCH") return segments[1];
+  const last = segments[segments.length - 1];
+  return last.toLowerCase() === "no-resolve"
+    ? segments[segments.length - 2]
+    : last;
+}
+
 function readCustomRules(config) {
   const value = config["stele-rules"];
   if (value === undefined) return [];
@@ -550,12 +587,16 @@ function readCustomRules(config) {
     if (typeof rule !== "string" || rule.trim() === "") {
       throw new Error(`stele-rules[${index}] must be a non-empty rule string`);
     }
-    const trimmed = rule.trim();
-    const type = trimmed.split(",", 1)[0].toUpperCase();
+    // Trim every segment, not just the whole string: " MATCH ,DIRECT" must
+    // not slip past the MATCH ban, and the core rejects stray spaces anyway.
+    const segments = rule.split(",").map((segment) => segment.trim());
+    segments[0] = segments[0].toUpperCase();
+    const type = segments[0];
     if (type === "MATCH" || type === "SUB-RULE") {
-      throw new Error(`stele-rules[${index}] must not be a ${type} rule: ${trimmed}`);
+      throw new Error(`stele-rules[${index}] must not be a ${type} rule: ${rule.trim()}`);
     }
-    return trimmed;
+    assertRuleForm(segments, `stele-rules[${index}]`);
+    return segments.join(",");
   });
 }
 
@@ -761,12 +802,15 @@ function icon(name) {
 
 function collectDialerProxyDependencies(proxies, originalGroups, proxyNameSet) {
   const groupMap = new Map();
+  const duplicateNames = new Set();
   for (const group of originalGroups) {
     if (typeof group.name === "string" && group.name.trim()) {
-      if (groupMap.has(group.name)) {
-        throw new Error(`Duplicate original proxy-group name: ${group.name}`);
-      }
-      groupMap.set(group.name, group);
+      // Duplicates only matter when a dialer-proxy actually references the
+      // name; unreferenced original groups are discarded anyway, and a
+      // subscription shipping two same-named groups should not take the
+      // whole profile down (same philosophy as duplicate node names).
+      if (groupMap.has(group.name)) duplicateNames.add(group.name);
+      else groupMap.set(group.name, group);
     }
   }
 
@@ -781,6 +825,9 @@ function collectDialerProxyDependencies(proxies, originalGroups, proxyNameSet) {
   while (queue.length > 0) {
     const name = queue.shift();
     if (required.has(name)) continue;
+    if (duplicateNames.has(name)) {
+      throw new Error(`Duplicate original proxy-group name: ${name}`);
+    }
     required.add(name);
 
     const group = groupMap.get(name);
@@ -815,6 +862,17 @@ function validateGeneratedNames({
 
   assertUnique(generatedNames, "generated proxy-group");
 
+  // A node named like a built-in outbound is silently shadowed by it: group
+  // members resolve to the built-in, so the node can never be selected.
+  // Renaming behind the user's back would hide that; make them rename it.
+  for (const name of proxyNames) {
+    if (BUILTIN_OUTBOUNDS.has(name)) {
+      throw new Error(
+        `Proxy node name conflicts with built-in outbound: ${name} (rename the node)`,
+      );
+    }
+  }
+
   for (const name of generatedNames) {
     if (proxySet.has(name)) {
       throw new Error(`Generated proxy-group conflicts with proxy node: ${name}`);
@@ -845,7 +903,7 @@ function validateDialerProxyReferences(proxies, groups, proxyNames) {
   }
 }
 
-function validateGroupReferences(groups, proxyNames, proxyProviders) {
+function validateGroupReferences(groups, proxyNames, proxyProviders, preservedGroups = []) {
   const groupNames = new Set(groups.map((group) => group.name));
   const validProxyTargets = new Set([
     ...proxyNames,
@@ -873,6 +931,39 @@ function validateGroupReferences(groups, proxyNames, proxyProviders) {
       }
     }
   }
+
+  // Preserved original groups are the only ones Stele does not construct,
+  // so they are the only ones that can arrive empty or cyclic. Both make
+  // the core refuse the profile; fail here with the group named instead.
+  const preservedByName = new Map(preservedGroups.map((group) => [group.name, group]));
+  for (const group of preservedGroups) {
+    const members = Array.isArray(group.proxies) ? group.proxies : [];
+    const providers = Array.isArray(group.use) ? group.use : [];
+    if (members.length === 0 && providers.length === 0) {
+      throw new Error(
+        `Preserved proxy-group ${JSON.stringify(group.name)} is empty (no proxies, no use)`,
+      );
+    }
+  }
+
+  const visiting = new Set();
+  const visited = new Set();
+  const visit = (name, path) => {
+    if (visited.has(name)) return;
+    if (visiting.has(name)) {
+      throw new Error(
+        `Preserved proxy-groups reference each other in a cycle: ${[...path, name].join(" -> ")}`,
+      );
+    }
+    visiting.add(name);
+    const group = preservedByName.get(name);
+    for (const member of Array.isArray(group.proxies) ? group.proxies : []) {
+      if (preservedByName.has(member)) visit(member, [...path, name]);
+    }
+    visiting.delete(name);
+    visited.add(name);
+  };
+  for (const name of preservedByName.keys()) visit(name, []);
 }
 
 function validateRules(rules, groups, ruleProviders, proxyNames = []) {
@@ -885,33 +976,18 @@ function validateRules(rules, groups, ruleProviders, proxyNames = []) {
 
   for (const rule of rules) {
     if (typeof rule !== "string") continue;
-    const parts = rule.split(",");
-    if (parts.length < 2) continue;
+    const segments = rule.split(",").map((segment) => segment.trim());
+    segments[0] = segments[0].toUpperCase();
+    assertRuleForm(segments, "Rule");
 
-    // Logic rules wrap their sub-rules in parentheses, so splitting on commas
-    // scatters the payload; the target is always the trailing segment.
-    if (parts[0] === "AND" || parts[0] === "OR" || parts[0] === "NOT") {
-      const target = parts[parts.length - 1];
-      if (target && !validTargets.has(target)) {
-        throw new Error(`Rule references missing target: ${rule}`);
-      }
-      continue;
+    if (segments[0] === "RULE-SET" && !validProviders.has(segments[1])) {
+      throw new Error(`Rule references missing rule-provider: ${rule}`);
     }
 
-    if (parts[0] === "RULE-SET") {
-      const provider = parts[1];
-      const target = parts[2];
-      if (!validProviders.has(provider)) {
-        throw new Error(`Rule references missing rule-provider: ${rule}`);
-      }
-      if (!validTargets.has(target)) {
-        throw new Error(`Rule references missing target: ${rule}`);
-      }
-      continue;
-    }
-
-    const target = parts[0] === "MATCH" ? parts[1] : parts[2];
-    if (target && !validTargets.has(target)) {
+    // Target is the trailing segment (see assertRuleForm): payloads with
+    // commas -- logic rules, PROCESS-NAME paths -- must not shift it.
+    const target = ruleTarget(segments);
+    if (!validTargets.has(target)) {
       throw new Error(`Rule references missing target: ${rule}`);
     }
   }
