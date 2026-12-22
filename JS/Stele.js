@@ -1,4 +1,4 @@
-// Version: 2026.12.17.1217
+// Version: 2026.12.23.0611
 // Stele for Hako — routing-only post-merge override.
 //
 // Owns:    proxy-groups, rule-providers, rules. Custom rules supplied via a
@@ -386,13 +386,16 @@ function buildGeneratedGroups(regionGroups) {
     icon: icon(GROUP.applePush),
   };
 
-  // Optional ad/tracker blocking. REJECT fails fast; Proxy loads ads through
-  // the proxy exit instead of exposing the real IP, and DIRECT disables
-  // blocking entirely when a domain is claimed by mistake.
+  // Optional ad/tracker blocking. REJECT fails fast; REJECT-DROP silently
+  // drops, which slows retry storms from telemetry SDKs that reconnect
+  // immediately on RST (at the cost of apps waiting out their timeout);
+  // Proxy loads ads through the proxy exit instead of exposing the real
+  // IP, and DIRECT disables blocking entirely when a domain is claimed
+  // by mistake.
   const adBlockGroup = {
     name: GROUP.adBlock,
     type: "select",
-    proxies: ["REJECT", GROUP.proxy, "DIRECT"],
+    proxies: ["REJECT", "REJECT-DROP", GROUP.proxy, "DIRECT"],
     icon: icon(GROUP.adBlock),
   };
 
@@ -641,6 +644,10 @@ function buildRules(hasRegionGroups = true, customRules = []) {
     `DOMAIN-SUFFIX,issuer.apple.com,${GROUP.appleAI}`,
     `DOMAIN,ropes.apple.com,${GROUP.appleAI}`,
     `DOMAIN-SUFFIX,app.apple.com,${GROUP.appleAI}`,
+    // Safari Safe Browsing anonymous-token service (.apple private TLD).
+    // Domestic DoH returns empty answers for it, so DIRECT dials fail DNS;
+    // proxying hands resolution to the egress.
+    `DOMAIN-SUFFIX,safebrowsing.apple,${GROUP.appleAI}`,
     `DOMAIN,gateway.icloud.com,${GROUP.appleAI}`,
     `DOMAIN,probe.icloud.com,${GROUP.appleAI}`,
     `DOMAIN,pong.icloud.com,${GROUP.appleAI}`,
@@ -685,6 +692,10 @@ function buildRules(hasRegionGroups = true, customRules = []) {
     // Overseas flagships that work direct from the mainland (Lark,
     // AliExpress, Lazada, WeChat, Tencent Cloud intl) are deliberately not
     // pinned: they fall through to the cn/company DIRECT rules below.
+    // TikTok precedes the @!cn block: bytedance@!cn lists tiktokv.us /
+    // tiktokcdn-us.com, so a TikTok rule placed after it never matches
+    // and the TikTok group selection has no effect.
+    "RULE-SET,RS_TikTok,TikTok",
     "RULE-SET,RS_ByteDanceIntl,Proxy",
     "RULE-SET,RS_AlibabaIntl,Proxy",
     "RULE-SET,RS_TencentIntl,Proxy",
@@ -704,7 +715,6 @@ function buildRules(hasRegionGroups = true, customRules = []) {
     "RULE-SET,RS_Bahamut,Bahamut",
 
     "RULE-SET,RS_Amazon,Amazon",
-    "RULE-SET,RS_TikTok,TikTok",
     "RULE-SET,RS_Meta,Meta",
     "RULE-SET,RS_Steam,Steam",
 
