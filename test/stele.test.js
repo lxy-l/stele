@@ -411,6 +411,9 @@ assert.throws(
   }
   assert(ruleIndex("RULE-SET,RS_Ads,") < ruleIndex("RULE-SET,RS_Apple,"));
   assert(ruleIndex("DOMAIN-SUFFIX,push.apple.com") < ruleIndex("RULE-SET,RS_Ads,"));
+  // Retry-storm telemetry pinned to REJECT-DROP before the ads rule.
+  assert(buildRules().includes("DOMAIN-SUFFIX,i.snssdk.com,REJECT-DROP"));
+  assert(ruleIndex("DOMAIN-SUFFIX,i.snssdk.com,") < ruleIndex("RULE-SET,RS_Ads,"));
 }
 
 // Apple AI / Private Relay hosts stay pinned to the Apple AI group ahead of
