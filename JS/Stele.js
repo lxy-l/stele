@@ -81,9 +81,6 @@ const STUN_CN = Object.freeze([
 // service group before the ads rule; keep this list short and evidence-based.
 const AD_ALLOWLIST = Object.freeze([
   ["geminiweb-pa.clients6.google.com", "Google"],
-  // Sentry crash-report ingestion is not advertising; category-ads-all
-  // claims it, which silently breaks app crash reporting.
-  ["ingest.us.sentry.io", "Proxy"],
 ]);
 
 const REGION_ORDER = Object.freeze(["CN", "US", "JP", "SG", "Other"]);
