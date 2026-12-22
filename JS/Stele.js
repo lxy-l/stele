@@ -641,6 +641,10 @@ function buildRules(hasRegionGroups = true, customRules = []) {
     `DOMAIN-SUFFIX,issuer.apple.com,${GROUP.appleAI}`,
     `DOMAIN,ropes.apple.com,${GROUP.appleAI}`,
     `DOMAIN-SUFFIX,app.apple.com,${GROUP.appleAI}`,
+    // Safari Safe Browsing anonymous-token service (.apple private TLD).
+    // Domestic DoH returns empty answers for it, so DIRECT dials fail DNS;
+    // proxying hands resolution to the egress.
+    `DOMAIN-SUFFIX,safebrowsing.apple,${GROUP.appleAI}`,
     `DOMAIN,gateway.icloud.com,${GROUP.appleAI}`,
     `DOMAIN,probe.icloud.com,${GROUP.appleAI}`,
     `DOMAIN,pong.icloud.com,${GROUP.appleAI}`,

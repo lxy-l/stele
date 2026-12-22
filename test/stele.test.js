@@ -168,7 +168,7 @@ function ruleIndex(prefix) {
 {
   assert(ruleIndex("DOMAIN-SUFFIX,push.apple.com") < ruleIndex("RULE-SET,RS_Apple,"));
   // PCC pins must precede RS_Apple, whose +.apple.com covers all three.
-  for (const pin of ["DOMAIN-SUFFIX,issuer.apple.com,Apple AI", "DOMAIN,ropes.apple.com,Apple AI", "DOMAIN-SUFFIX,app.apple.com,Apple AI"]) {
+  for (const pin of ["DOMAIN-SUFFIX,issuer.apple.com,Apple AI", "DOMAIN,ropes.apple.com,Apple AI", "DOMAIN-SUFFIX,app.apple.com,Apple AI", "DOMAIN-SUFFIX,safebrowsing.apple,Apple AI"]) {
     assert(buildRules().includes(pin), pin);
     assert(ruleIndex(pin) < ruleIndex("RULE-SET,RS_Apple,"), pin);
   }
