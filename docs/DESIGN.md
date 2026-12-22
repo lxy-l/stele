@@ -119,7 +119,7 @@ Specific services must precede broader overlapping rules:
 6. GitHub / Telegram / X
 7. Cloudflare CN domains and CN domain rules, then Cloudflare international domains
 8. streaming services
-9. Amazon / TikTok / Meta / Steam
+9. Amazon / Meta / Steam (TikTok sits earlier, before the ByteDance @!cn set that lists tiktokv/tiktokcdn domains)
 10. Microsoft
 11. BiliIntl, then the leftover Bilibili domains direct
 12. generic AI chat fallback

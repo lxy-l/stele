@@ -1,4 +1,4 @@
-// Version: 2026.12.17.1217
+// Version: 2026.12.23.0611
 // Stele for Hako — routing-only post-merge override.
 //
 // Owns:    proxy-groups, rule-providers, rules. Custom rules supplied via a
@@ -81,6 +81,9 @@ const STUN_CN = Object.freeze([
 // service group before the ads rule; keep this list short and evidence-based.
 const AD_ALLOWLIST = Object.freeze([
   ["geminiweb-pa.clients6.google.com", "Google"],
+  // Sentry crash-report ingestion is not advertising; category-ads-all
+  // claims it, which silently breaks app crash reporting.
+  ["ingest.us.sentry.io", "Proxy"],
 ]);
 
 const REGION_ORDER = Object.freeze(["CN", "US", "JP", "SG", "Other"]);
@@ -685,6 +688,10 @@ function buildRules(hasRegionGroups = true, customRules = []) {
     // Overseas flagships that work direct from the mainland (Lark,
     // AliExpress, Lazada, WeChat, Tencent Cloud intl) are deliberately not
     // pinned: they fall through to the cn/company DIRECT rules below.
+    // TikTok precedes the @!cn block: bytedance@!cn lists tiktokv.us /
+    // tiktokcdn-us.com, so a TikTok rule placed after it never matches
+    // and the TikTok group selection has no effect.
+    "RULE-SET,RS_TikTok,TikTok",
     "RULE-SET,RS_ByteDanceIntl,Proxy",
     "RULE-SET,RS_AlibabaIntl,Proxy",
     "RULE-SET,RS_TencentIntl,Proxy",
@@ -704,7 +711,6 @@ function buildRules(hasRegionGroups = true, customRules = []) {
     "RULE-SET,RS_Bahamut,Bahamut",
 
     "RULE-SET,RS_Amazon,Amazon",
-    "RULE-SET,RS_TikTok,TikTok",
     "RULE-SET,RS_Meta,Meta",
     "RULE-SET,RS_Steam,Steam",
 
