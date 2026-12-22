@@ -411,6 +411,9 @@ assert.throws(
   }
   assert(ruleIndex("RULE-SET,RS_Ads,") < ruleIndex("RULE-SET,RS_Apple,"));
   assert(ruleIndex("DOMAIN-SUFFIX,push.apple.com") < ruleIndex("RULE-SET,RS_Ads,"));
+  // Retry-storm telemetry pinned to REJECT-DROP before the ads rule.
+  assert(buildRules().includes("DOMAIN-SUFFIX,i.snssdk.com,REJECT-DROP"));
+  assert(ruleIndex("DOMAIN-SUFFIX,i.snssdk.com,") < ruleIndex("RULE-SET,RS_Ads,"));
 }
 
 // Apple AI / Private Relay hosts stay pinned to the Apple AI group ahead of
@@ -503,6 +506,98 @@ assert.throws(
   for (const domain of ["larksuite.com", "aliexpress.com", "lazada.com", "wechat.com"]) {
     assert(!rules.includes(`DOMAIN-SUFFIX,${domain},Proxy`), `${domain} must not be pinned to Proxy`);
   }
+}
+
+// Audit regressions: stele-rules validation must trim per segment, reject
+// malformed rules at generation time, and take the target from the trailing
+// segment so comma-bearing payloads are not misread.
+{
+  const withRules = (rules) => () =>
+    main({ proxies: [proxy("US-01")], "stele-rules": rules });
+  assert.throws(withRules([" MATCH ,DIRECT"]), /must not be a MATCH/);
+  assert.throws(withRules([" SUB-RULE ,x,DIRECT"]), /must not be a SUB-RULE/);
+  assert.throws(withRules(["GARBAGE"]), /not a well-formed rule/);
+  assert.throws(withRules(["DOMAIN,x.com"]), /not a well-formed rule/);
+  assert.throws(withRules(["DST-PORT,443"]), /not a well-formed rule/);
+  assert.throws(withRules(["DOMAIN,,DIRECT"]), /not a well-formed rule/);
+  // Node names containing commas cannot be referenced (rule grammar), and
+  // the trailing-segment target must not let "US" pass as the target.
+  assert.throws(withRules(["DOMAIN,x.com,US,01"]), /missing target/);
+  const output = main({
+    proxies: [proxy("US-01")],
+    "stele-rules": [
+      "PROCESS-NAME,C:\\a,b.exe,DIRECT",
+      "AND,((DST-PORT,443),(DOMAIN,x.com)),Proxy",
+      "IP-CIDR,1.2.3.0/24,DIRECT,no-resolve",
+      " DOMAIN , spaced.example.com , DIRECT ",
+    ],
+  });
+  assert(output.rules.includes("PROCESS-NAME,C:\\a,b.exe,DIRECT"));
+  assert(output.rules.includes("AND,((DST-PORT,443),(DOMAIN,x.com)),Proxy"));
+  assert(output.rules.includes("DOMAIN,spaced.example.com,DIRECT"));
+}
+
+// A node named like a built-in outbound would be silently shadowed by it.
+{
+  for (const name of ["DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"]) {
+    assert.throws(
+      () => main({ proxies: [proxy(name), proxy("US-01")] }),
+      /conflicts with built-in outbound/,
+      name,
+    );
+  }
+}
+
+// Preserved dialer-proxy groups must not be empty or cyclic; duplicate
+// original group names only fail when actually referenced.
+{
+  assert.throws(
+    () => main({
+      proxies: [proxy("US-01", { "dialer-proxy": "Chain" })],
+      "proxy-groups": [{ name: "Chain", type: "select", proxies: [] }],
+    }),
+    /is empty/,
+  );
+  assert.throws(
+    () => main({
+      proxies: [proxy("US-01", { "dialer-proxy": "G1" })],
+      "proxy-groups": [
+        { name: "G1", type: "select", proxies: ["G2"] },
+        { name: "G2", type: "select", proxies: ["G1"] },
+      ],
+    }),
+    /cycle: G1 -> G2 -> G1/,
+  );
+  const dupGroups = [
+    { name: "Dup", type: "select", proxies: ["US-01"] },
+    { name: "Dup", type: "select", proxies: ["US-01"] },
+  ];
+  const output = main({ proxies: [proxy("US-01")], "proxy-groups": dupGroups });
+  assert(!output["proxy-groups"].some((group) => group.name === "Dup"));
+  assert.throws(
+    () => main({
+      proxies: [proxy("US-01", { "dialer-proxy": "Dup" })],
+      "proxy-groups": dupGroups,
+    }),
+    /Duplicate original proxy-group name: Dup/,
+  );
+}
+
+// Info-node exclusion warns instead of silently dropping a real node whose
+// name happens to contain an info keyword.
+{
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (message) => warnings.push(message);
+  try {
+    main({ proxies: [proxy("Update US-01"), proxy("US-02")] });
+  } finally {
+    console.warn = originalWarn;
+  }
+  assert(
+    warnings.some((message) => message.includes("Update US-01")),
+    "info-node exclusion must warn",
+  );
 }
 
 console.log("Stele tests passed");

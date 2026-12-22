@@ -110,27 +110,41 @@ whenever the `CN` region group exists.
 
 Specific services must precede broader overlapping rules:
 
-1. private/LAN
-2. Apple Push and Apple AI exceptions, then ad/tracker rejection
-   (`category-ads-all` via the switchable `AdBlock` group, allowlist first)
-3. general Apple
-4. OpenAI / Anthropic
-5. YouTube / Google
-6. GitHub / Telegram / X
-7. Cloudflare CN domains and CN domain rules, then Cloudflare international domains
-8. streaming services
-9. Amazon / Meta / Steam (TikTok sits earlier, before the ByteDance @!cn set that lists tiktokv/tiktokcdn domains)
-10. Microsoft
-11. BiliIntl, then the leftover Bilibili domains direct
-12. generic AI chat fallback
-13. CN IP direct, then Google / Cloudflare network IP routing
-14. `MATCH,Final`
+1. private/LAN direct
+2. leak guards (DoT/DoQ port reject, domestic STUN release, `category-stun`
+   and port/keyword STUN pins to `WebRTC`)
+3. user `stele-rules` (after the guards, before service routing)
+4. Apple Push (APNs domain, Akamai CNAME target, official APNs ranges)
+5. Apple AI / Private Relay exceptions, then the Qwen direct pins
+6. ad/tracker rejection (`category-ads-all` via the switchable `AdBlock`
+   group, allowlist first)
+7. general Apple (iCloud Mail Akamai pin, Apple domains, Apple IPs)
+8. OpenAI / Anthropic
+9. YouTube / Google
+10. GitHub / Telegram / X
+11. Cloudflare CN
+12. TikTok, then the mainland majors' overseas `@!cn` sets and BiliIntl,
+    all proxied
+13. CN domains direct, then Cloudflare international domains
+14. streaming services (Netflix / Disney+ / HBO / PrimeVideo / Spotify /
+    Emby / Bahamut)
+15. Amazon / Meta / Steam
+16. Microsoft
+17. leftover Bilibili domains direct
+18. mainland company sets direct (ByteDance / Alibaba / Tencent / Baidu /
+    Netease)
+19. generic AI chat fallback
+20. CN IP direct, then Google / Cloudflare network IP routing
+21. `MATCH,Final`
 
 Important guarantees:
 
 - Apple Push before Apple
 - Apple AI exceptions and Apple Intelligence before general Apple
 - YouTube before Google
+- GitHub before Microsoft (the microsoft set lists github.com)
+- TikTok before the ByteDance `@!cn` set, which lists tiktokv/tiktokcdn domains
+- The `@!cn` sets and BiliIntl before the CN domain rule, whose set lists coze.com and biliintl.com
 - PrimeVideo before Amazon
 - BiliIntl before the Bilibili domain rule, which only pins the remaining Bilibili domains to `DIRECT`
 - Named AI services before generic AI chat fallback
@@ -149,10 +163,10 @@ matching for self-hosted servers. MetaCubeX now also provides
 `category-emby.mrs`, which can supplement the local rules if its domain coverage
 fits the deployment.
 
-## SVG icons
+## Icons
 
-Every generated visible group has a self-hosted SVG icon under
-`assets/icons/`.
+Every generated visible group has a self-hosted PNG icon under
+`assets/icons/png/`, generated from the SVG sources in `assets/icons/`.
 
 Functional icons use Lucide:
 
@@ -187,11 +201,15 @@ Stele validates:
   instead of rejecting the whole profile; the core keys proxies by name and
   keeps only the last one, so failing here would leave the device with nothing
 - generated group-name collisions
-- preserved-group collisions
+- node names colliding with built-in outbounds (`DIRECT`, `REJECT`, ...)
+- preserved-group collisions, empty preserved groups, and reference cycles
+  among preserved groups
 - dangling `dialer-proxy`
 - missing group members
 - missing rule providers
 - missing rule targets
+- malformed `stele-rules` (per-segment trim, `MATCH`/`SUB-RULE` banned,
+  target taken from the trailing segment)
 
 ## Leak model
 
@@ -231,9 +249,10 @@ otherwise claim the flow and expose the real public IP. The `WebRTC` group
 holds region groups only, so a DIRECT selection on `Proxy` or `Final` cannot
 undo the protection.
 
-When no region group exists the guards and the group are both dropped: without
-nodes the profile is returned untouched, and there is no proxy to leak through
-in the first place.
+The guards and the `WebRTC` group are generated whenever region groups exist,
+which is every profile Stele actually rebuilds. A profile with no usable nodes
+(all info entries and no providers) is returned untouched before any of this:
+there is no proxy to leak through in the first place.
 
 ## Security
 

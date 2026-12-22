@@ -75,8 +75,11 @@ before the general Apple IP rule.
 ### AdBlock
 
 `AdBlock` rejects ad/tracker domains from the `category-ads-all` MRS set. It
-defaults to `REJECT`; switch it to `Proxy` to load ads through the proxy exit,
-or `DIRECT` to disable blocking when a domain is claimed by mistake. Known false positives are pinned to their service group
+defaults to `REJECT` (fail fast); `REJECT-DROP` silently drops instead, which
+slows the retry storms of telemetry SDKs that reconnect immediately on RST, at
+the cost of apps waiting out their own timeout. Switch it to `Proxy` to load
+ads through the proxy exit, or `DIRECT` to disable blocking when a domain is
+claimed by mistake. Known false positives are pinned to their service group
 before the ads rule.
 
 ### WebRTC
@@ -89,8 +92,9 @@ logic rule catches STUN that arrives as a bare IP, and `DST-PORT` / `DOMAIN-KEYW
 fall back for servers the set does not list. `DST-PORT,853` is rejected so an app
 cannot bypass the hijacked system resolver with DoT/DoQ. The guards sit after
 the private/LAN DIRECT rules (a resolver on the LAN must keep working) and
-before every DIRECT rule that can capture public traffic; with no region group
-they are dropped entirely. The group itself is listed last among `proxy-groups`
+before every DIRECT rule that can capture public traffic. The guards are
+generated whenever region groups exist; a profile with no usable nodes (all
+info entries, no providers) is returned untouched instead. The group itself is listed last among `proxy-groups`
 — it is a guard, not somewhere you go on purpose.
 
 ### Services
@@ -241,7 +245,7 @@ Both can coexist. A region group keeps its inline members and adds provider memb
 For an immutable pin, use a commit SHA instead of `main`, for example:
 
 ```text
-https://raw.githubusercontent.com/lxy-l/stele/2f65eaefbcacafc87c276096a4997ea0e0702437/JS/Stele.js
+https://raw.githubusercontent.com/lxy-l/stele/1bfbbae8b8b5a48645aa9de4916becd263a4f940/JS/Stele.js
 ```
 
 ## Security
