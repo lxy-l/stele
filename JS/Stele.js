@@ -1,4 +1,4 @@
-// Version: 2026.12.23.0638
+// Version: 2026.12.23.0644
 // Stele for Hako — routing-only post-merge override.
 //
 // Owns:    proxy-groups, rule-providers, rules. Custom rules supplied via a
@@ -83,15 +83,6 @@ const AD_ALLOWLIST = Object.freeze([
   ["geminiweb-pa.clients6.google.com", "Google"],
 ]);
 
-// Telemetry endpoints whose SDK retries immediately on RST but gives up
-// when silently dropped (measured live: i.snssdk.com 72/min under REJECT,
-// 0 under REJECT-DROP). Pinned to REJECT-DROP before the ads rule,
-// independent of the AdBlock group selection. Only add domains with
-// measured retry behavior: some SDKs (dig.bdurl.net) do the opposite and
-// open parallel connections when dropped.
-const AD_DROPLIST = Object.freeze([
-  "i.snssdk.com",
-]);
 
 const REGION_ORDER = Object.freeze(["CN", "US", "JP", "SG", "Other"]);
 
@@ -713,7 +704,6 @@ function buildRules(hasRegionGroups = true, customRules = []) {
     // before every service rule, so an ad domain is rejected even when a
     // service set also claims it. Known false positives are pinned first.
     ...AD_ALLOWLIST.map(([domain, target]) => `DOMAIN-SUFFIX,${domain},${target}`),
-    ...AD_DROPLIST.map((domain) => `DOMAIN-SUFFIX,${domain},REJECT-DROP`),
     `RULE-SET,RS_Ads,${GROUP.adBlock}`,
 
     // iCloud Mail's IMAP/SMTP hosts CNAME to mail.me.com.akadns.net, which
