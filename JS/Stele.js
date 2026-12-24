@@ -1,4 +1,4 @@
-// Version: 2026.12.24.0931
+// Version: 2026.12.24.0935
 // Stele for Hako — routing-only post-merge override.
 //
 // Owns:    proxy-groups, rule-providers, rules. Custom rules supplied via a
@@ -543,7 +543,6 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
       ? known([
         GROUP.proxy,
         lane.region,
-        ...lane.ordered,
         ...otherRegions(["CN", "US", "JP", "SG", "Other"]),
       ])
       : filterTargets([GROUP.proxy, "CN", "US", "JP", "SG", "Other"], availableSet),
@@ -574,7 +573,6 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
     proxies: lane
       ? known([
         GROUP.apnsFallback,
-        lane.byClass.reality,
         GROUP.proxy,
         "DIRECT",
         ...REGION_ORDER.filter((region) => availableSet.has(region)),
@@ -605,9 +603,11 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
     }
 
     // Lane mode: the Proxy hop is redundant (Proxy defaults to this lane),
-    // so it drops out and the lane nodes scatter in for manual pinning.
-    // Original region options keep their relative order after the nodes,
-    // and CN keeps its trailing-option slot from the non-lane layout.
+    // so it drops out. Lane nodes scatter only where per-service protocol
+    // pinning has a real use (streaming peak-hour Hysteria2, Steam bulk);
+    // interactive services just follow the lane, and protocol pinning
+    // lives on the Proxy group. Original region options keep their
+    // relative order, and CN keeps its trailing-option slot.
     const regions = service.targets.filter(
       (target) => target !== lane.region && availableSet.has(target),
     );
@@ -619,7 +619,7 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
     const { anytls, reality, hysteria2, xhttp, other } = lane.byClass;
 
     if (REGION_LOCKED_SERVICES.has(service.name)) {
-      return known([...regions, ...lane.ordered, ...cnTail]);
+      return known([...regions, lane.region, ...cnTail]);
     }
     if (service.name === "Steam") {
       // Downloads are bulk, but the DIRECT-first default is deliberate.
@@ -639,9 +639,9 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
       ]);
     }
     if (service.targets[0] === "DIRECT") {
-      return known(["DIRECT", lane.region, ...lane.ordered, ...regions, ...cnTail]);
+      return known(["DIRECT", lane.region, ...regions, ...cnTail]);
     }
-    return known([lane.region, ...lane.ordered, ...regions, ...direct, ...cnTail]);
+    return known([lane.region, ...regions, ...direct, ...cnTail]);
   };
 
   const services = SERVICE_DEFS.map((service) => ({

@@ -630,18 +630,11 @@ function laneNodes(prefix = "🇺🇸 US") {
     "🇺🇸 US-Xhttp", "JP", "CN", "DIRECT",
   ]);
   assert.deepEqual(groupByName(output, GROUP.final).proxies, [
-    GROUP.proxy, "US", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality",
-    "🇺🇸 US-Hysteria2", "🇺🇸 US-Xhttp", "CN", "JP",
+    GROUP.proxy, "US", "CN", "JP",
   ]);
-  // Interactive services default to the lane; region options keep order.
-  assert.deepEqual(groupByName(output, "OpenAI").proxies, [
-    "US", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2",
-    "🇺🇸 US-Xhttp", "JP", "CN",
-  ]);
-  assert.deepEqual(groupByName(output, "Telegram").proxies, [
-    "US", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2",
-    "🇺🇸 US-Xhttp", "JP", "CN",
-  ]);
+  // Interactive services follow the lane only; no scattered nodes.
+  assert.deepEqual(groupByName(output, "OpenAI").proxies, ["US", "JP", "CN"]);
+  assert.deepEqual(groupByName(output, "Telegram").proxies, ["US", "JP", "CN"]);
   // Streaming defaults to Reality, Hysteria2 one tap away.
   assert.deepEqual(groupByName(output, "YouTube").proxies, [
     "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2", "US", "🇺🇸 US-AnyTLS",
@@ -654,11 +647,8 @@ function laneNodes(prefix = "🇺🇸 US") {
   assert.deepEqual(groupByName(output, "Steam").proxies.slice(0, 3), [
     "DIRECT", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2",
   ]);
-  // Region-locked services keep region order; nodes only append.
-  assert.deepEqual(groupByName(output, "Bahamut").proxies, [
-    "CN", "JP", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2",
-    "🇺🇸 US-Xhttp",
-  ]);
+  // Region-locked services keep region order; the lane group appends.
+  assert.deepEqual(groupByName(output, "Bahamut").proxies, ["CN", "JP", "US"]);
   // WebRTC: UDP-capable lane nodes only, AnyTLS excluded, never DIRECT.
   assert.deepEqual(groupByName(output, GROUP.webrtc).proxies, [
     "🇺🇸 US-Hysteria2", "🇺🇸 US-Reality", "🇺🇸 US-Xhttp", "CN", "JP",
@@ -668,7 +658,7 @@ function laneNodes(prefix = "🇺🇸 US") {
     "🇺🇸 US-Reality", "🇺🇸 US-AnyTLS", "🇺🇸 US-Hysteria2", "🇺🇸 US-Xhttp",
     "JP", "CN", "DIRECT",
   ]);
-  assert.equal(groupByName(output, GROUP.applePush).proxies[1], "🇺🇸 US-Reality");
+  assert.equal(groupByName(output, GROUP.applePush).proxies[1], GROUP.proxy);
   // Groups-only change: the rule list is untouched.
   assert.deepEqual(output.rules, buildRules(true));
 }
