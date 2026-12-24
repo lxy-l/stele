@@ -1,4 +1,4 @@
-// Version: 2026.12.24.0935
+// Version: 2026.12.24.0939
 // Stele for Hako — routing-only post-merge override.
 //
 // Owns:    proxy-groups, rule-providers, rules. Custom rules supplied via a
@@ -507,6 +507,12 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
     ? protocolLanes.get(proxyDefaultRegion)
     : undefined;
 
+  // Single-region lane: the region group would duplicate Proxy, so Proxy
+  // itself becomes the fallback lane and no region group is emitted.
+  // Service groups reference the lane through laneRef either way.
+  const singleLane = Boolean(lane) && availableRegions.length === 1;
+  const laneRef = singleLane ? GROUP.proxy : lane?.region;
+
   // Targets this builder may emit in lane mode. Lists are filtered against
   // it so a construction mistake drops a target instead of emitting a
   // dangling reference; validateGroupReferences remains the hard check.
@@ -522,19 +528,33 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
   const otherRegions = (order) => order
     .filter((region) => region !== lane?.region && availableSet.has(region));
 
-  const proxyGroup = {
-    name: GROUP.proxy,
-    type: "select",
-    proxies: lane
-      ? known([
-        lane.region,
-        ...lane.ordered,
-        ...otherRegions(["US", "JP", "SG", "CN", "Other"]),
-        "DIRECT",
-      ])
-      : filterTargets(["US", "JP", "SG", "CN", "Other", "DIRECT"], availableSet),
-    icon: icon(GROUP.proxy),
-  };
+  const proxyGroup = singleLane
+    ? {
+      // No DIRECT in the fallback chain: nodes all dead must not silently
+      // fall through to direct egress. Global direct lives on Final and
+      // the default-direct service groups.
+      name: GROUP.proxy,
+      type: "fallback",
+      proxies: [...lane.ordered],
+      url: SETTINGS.testUrl,
+      interval: SETTINGS.testInterval,
+      timeout: SETTINGS.testTimeout,
+      lazy: true,
+      icon: icon(GROUP.proxy),
+    }
+    : {
+      name: GROUP.proxy,
+      type: "select",
+      proxies: lane
+        ? known([
+          lane.region,
+          ...lane.ordered,
+          ...otherRegions(["US", "JP", "SG", "CN", "Other"]),
+          "DIRECT",
+        ])
+        : filterTargets(["US", "JP", "SG", "CN", "Other", "DIRECT"], availableSet),
+      icon: icon(GROUP.proxy),
+    };
 
   const finalGroup = {
     name: GROUP.final,
@@ -542,8 +562,11 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
     proxies: lane
       ? known([
         GROUP.proxy,
-        lane.region,
+        laneRef,
         ...otherRegions(["CN", "US", "JP", "SG", "Other"]),
+        // Single-lane Proxy is a fallback without DIRECT, so Final carries
+        // the global direct escape instead.
+        ...(singleLane ? ["DIRECT"] : []),
       ])
       : filterTargets([GROUP.proxy, "CN", "US", "JP", "SG", "Other"], availableSet),
     icon: icon(GROUP.final),
@@ -575,7 +598,9 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
         GROUP.apnsFallback,
         GROUP.proxy,
         "DIRECT",
-        ...REGION_ORDER.filter((region) => availableSet.has(region)),
+        ...REGION_ORDER.filter(
+          (region) => availableSet.has(region) && region !== (singleLane ? lane.region : null),
+        ),
       ])
       : filterTargets(
         [GROUP.apnsFallback, GROUP.proxy, "DIRECT", ...REGION_ORDER],
@@ -619,12 +644,12 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
     const { anytls, reality, hysteria2, xhttp, other } = lane.byClass;
 
     if (REGION_LOCKED_SERVICES.has(service.name)) {
-      return known([...regions, lane.region, ...cnTail]);
+      return known([...regions, laneRef, ...cnTail]);
     }
     if (service.name === "Steam") {
       // Downloads are bulk, but the DIRECT-first default is deliberate.
       return known([
-        "DIRECT", reality, hysteria2, lane.region, anytls, xhttp, other,
+        "DIRECT", reality, hysteria2, laneRef, anytls, xhttp, other,
         ...regions, ...cnTail,
       ]);
     }
@@ -634,14 +659,14 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
       // away for peak video; the lane group is the auto-failover option.
       // Pinning a node means no automatic switch if it alone dies.
       return known([
-        reality, hysteria2, lane.region, anytls, xhttp, other,
+        reality, hysteria2, laneRef, anytls, xhttp, other,
         ...regions, ...direct, ...cnTail,
       ]);
     }
     if (service.targets[0] === "DIRECT") {
-      return known(["DIRECT", lane.region, ...regions, ...cnTail]);
+      return known(["DIRECT", laneRef, ...regions, ...cnTail]);
     }
-    return known([lane.region, ...regions, ...direct, ...cnTail]);
+    return known([laneRef, ...regions, ...direct, ...cnTail]);
   };
 
   const services = SERVICE_DEFS.map((service) => ({
@@ -674,7 +699,9 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
           ...laneUdpNodes,
           ...availableRegions.filter((region) => region !== lane.region),
         ])
-        : regionGroups.map((group) => group.name),
+        : singleLane
+          ? [GROUP.proxy]
+          : regionGroups.map((group) => group.name),
       icon: icon(GROUP.webrtc),
     }
     : null;
@@ -682,7 +709,7 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
   return [
     proxyGroup,
     finalGroup,
-    ...regionGroups,
+    ...(singleLane ? [] : regionGroups),
     apnsFallback,
     applePush,
     ...services,

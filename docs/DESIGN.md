@@ -75,7 +75,11 @@ Reality node with Hysteria2 next for evening-peak video, and Steam keeps
 `DIRECT` first then Reality. Interactive services list just the lane (plus
 region options and DIRECT where direct is a real choice); protocol pinning
 lives on the `Proxy` group. Region-locked Bahamut/BiliIntl keep their
-region order with the lane group appended. `DIRECT` is likewise only
+region order with the lane group appended. When the lane is the only
+region, no region group is emitted at all: `Proxy` itself becomes the
+fallback lane (without `DIRECT` in the chain, so dead nodes cannot fall
+through to direct egress; the global direct escape moves to `Final`).
+`DIRECT` is likewise only
 offered where direct egress is a real choice (default-direct services,
 Emby, and the Proxy/push/adblock escape hatches), never on Final. Non-primary lanes still work as fallback
 region groups but never move service defaults to another egress region.
