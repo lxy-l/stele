@@ -1,4 +1,4 @@
-// Version: 2026.12.24.0940
+// Version: 2026.12.24.0945
 // Stele for Hako — routing-only post-merge override.
 //
 // Owns:    proxy-groups, rule-providers, rules. Custom rules supplied via a
@@ -643,8 +643,14 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
     const direct = service.targets.includes("DIRECT") ? ["DIRECT"] : [];
     const { anytls, reality, hysteria2, xhttp, other } = lane.byClass;
 
+    // Single-lane mode has no region group to pin through, so every
+    // service group also lists the lane nodes for per-service control.
+    // The lane (Proxy) stays the default; pinning a node trades away
+    // automatic failover for that service only.
+    const scatter = singleLane ? lane.ordered : [];
+
     if (REGION_LOCKED_SERVICES.has(service.name)) {
-      return known([...regions, laneRef, ...cnTail]);
+      return known([...regions, laneRef, ...scatter, ...cnTail]);
     }
     if (service.name === "Steam") {
       // Downloads are bulk, but the DIRECT-first default is deliberate.
@@ -664,9 +670,9 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
       ]);
     }
     if (service.targets[0] === "DIRECT") {
-      return known(["DIRECT", laneRef, ...regions, ...cnTail]);
+      return known(["DIRECT", laneRef, ...scatter, ...regions, ...cnTail]);
     }
-    return known([laneRef, ...regions, ...direct, ...cnTail]);
+    return known([laneRef, ...scatter, ...regions, ...direct, ...cnTail]);
   };
 
   const services = SERVICE_DEFS.map((service) => ({
