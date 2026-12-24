@@ -79,6 +79,9 @@ region order with the lane group appended. When the lane is the only
 region, no region group is emitted at all: `Proxy` itself becomes the
 fallback lane (without `DIRECT` in the chain, so dead nodes cannot fall
 through to direct egress; the global direct escape moves to `Final`).
+With no region group to pin through, every service group also lists the
+lane nodes after the lane default, so each service's protocol stays
+manually controllable (pinning trades away failover for that service).
 `DIRECT` is likewise only
 offered where direct egress is a real choice (default-direct services,
 Emby, and the Proxy/push/adblock escape hatches), never on Final. Non-primary lanes still work as fallback

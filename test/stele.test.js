@@ -825,8 +825,16 @@ function laneNodes(prefix = "🇺🇸 US") {
   ]);
   assert(!proxy.proxies.includes("DIRECT"), "fallback chain must not contain DIRECT");
   assert.deepEqual(groupByName(output, GROUP.final).proxies, [GROUP.proxy, "DIRECT"]);
-  assert.deepEqual(groupByName(output, "OpenAI").proxies, [GROUP.proxy]);
-  assert.deepEqual(groupByName(output, "Apple").proxies, ["DIRECT", GROUP.proxy]);
+  // No region group to pin through: nodes scatter into every service
+  // group, lane (Proxy) remains the default.
+  assert.deepEqual(groupByName(output, "OpenAI").proxies, [
+    GROUP.proxy, "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2",
+    "🇺🇸 US-Xhttp",
+  ]);
+  assert.deepEqual(groupByName(output, "Apple").proxies, [
+    "DIRECT", GROUP.proxy, "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality",
+    "🇺🇸 US-Hysteria2", "🇺🇸 US-Xhttp",
+  ]);
   assert.deepEqual(groupByName(output, "YouTube").proxies, [
     "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2", GROUP.proxy,
     "🇺🇸 US-AnyTLS", "🇺🇸 US-Xhttp",
