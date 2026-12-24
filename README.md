@@ -45,6 +45,8 @@ with the rename.
 
 A region with 2+ nodes uses `url-test` (600s interval); a one-node region becomes a one-member `select`.
 
+One exception: a region whose inline nodes are protocol variants of one egress — exactly one AnyTLS and one Reality, at most one Hysteria2/XHTTP/other — becomes a preference-ordered `fallback` lane (`AnyTLS -> Reality -> Hysteria2 -> XHTTP`) instead of `url-test`, because a cold health check cannot see AnyTLS session-reuse speed on real small requests. The primary lane's nodes also appear directly in service groups for manual pinning: interactive services default to the lane, streaming services (YouTube, Netflix, Disney+, HBO, PrimeVideo, TikTok, Emby) default to the Reality node with Hysteria2 next. Server pools (two nodes of the same protocol) and provider-backed profiles keep the behavior above. `fallback` reacts to failure, not degradation; after upgrading, clear any stored group selection once if a default does not take effect (`store-selected`).
+
 There is no separate Global-Auto, Global-Fallback, All-Nodes or PROXY-Gate group.
 
 ### Apple Push
@@ -64,7 +66,7 @@ Apple Push
 ```
 
 Apple Push also lists each available region for direct selection. `APNs-Fallback` checks
-`US -> JP -> SG -> Other -> CN -> DIRECT` in order and uses Mihomo `fallback`:
+`US -> JP -> SG -> Other -> CN -> DIRECT` in order (in protocol-lane mode, the lane's Reality node first, then AnyTLS/Hysteria2/XHTTP, then the remaining regions) and uses Mihomo `fallback`:
 non-mainland exits first, because mainland-China APNs selectively fails to
 deliver pushes for some overseas apps (Telegram, X, ...), while `CN`/`DIRECT`
 remain last resorts so domestic push survives a full proxy outage. Bare-IP
@@ -84,7 +86,7 @@ before the ads rule.
 
 ### WebRTC
 
-`WebRTC` exposes the region groups only, never `DIRECT`. STUN is split by
+`WebRTC` exposes the region groups only (in protocol-lane mode, the primary lane's UDP-capable nodes plus the other region groups), never `DIRECT`. STUN is split by
 ownership instead of by port alone: the domestic servers an app actually dials
 (`STUN_CN`) stay `DIRECT` because cross-border UDP 3478 is routinely dropped, the
 official `category-stun` set pins every other known STUN domain to `WebRTC`, a

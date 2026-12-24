@@ -30,10 +30,11 @@
 //   AND(port, GEOIP CN)      → DIRECT   STUN that arrives as a bare IP
 //   DST-PORT,3478/5349/19302 → WebRTC   port fallback for unknown STUN
 //   DOMAIN-KEYWORD,stun      → WebRTC   STUN outside the standard ports
-// The WebRTC group holds region groups only and never DIRECT, so selecting
-// DIRECT on Proxy or Final cannot leak the real public IP through a STUN
-// candidate. When no region group exists the guard rules are dropped instead
-// of pointing at an empty group.
+// The WebRTC group holds region groups only (in protocol-lane mode, the
+// primary lane's UDP-capable nodes plus the other region groups) and never
+// DIRECT, so selecting DIRECT on Proxy or Final cannot leak the real public
+// IP through a STUN candidate. When no region group exists the guard rules
+// are dropped instead of pointing at an empty group.
 "use strict";
 
 const SETTINGS = Object.freeze({
@@ -195,6 +196,36 @@ const SERVICE_DEFS = Object.freeze([
   { name: "Steam", targets: ["DIRECT", GROUP.proxy, "US", "JP", "SG"] },
 ]);
 
+// Protocol-lane mode (see detectProtocolLanes): when a region's inline nodes
+// are protocol variants of one egress instead of a server pool, latency-based
+// url-test selection measures the wrong thing — a session-reuse protocol
+// (AnyTLS) looks slow on a cold health check and fast on real small
+// requests. The region group becomes a preference-ordered fallback lane and
+// the individual nodes are scattered into service groups for manual pinning.
+// Lane order is the daily/interactive preference; streaming services default
+// to the Reality node instead (bulk robustness, no head-of-line blocking).
+const PROTOCOL_LANE_ORDER = Object.freeze([
+  "anytls",
+  "reality",
+  "hysteria2",
+  "xhttp",
+  "other",
+]);
+
+const STREAMING_SERVICES = new Set([
+  "YouTube",
+  "Netflix",
+  "Disney+",
+  "HBO",
+  "PrimeVideo",
+  "TikTok",
+  "Emby",
+]);
+
+// Region-locked services keep their region order as the default; lane nodes
+// are only appended as manual options.
+const REGION_LOCKED_SERVICES = new Set(["Bahamut", "BiliIntl"]);
+
 const BUILTIN_OUTBOUNDS = new Set([
   "DIRECT",
   "REJECT",
@@ -254,8 +285,21 @@ function main(config) {
   );
 
   const filters = providerNames.length > 0 ? buildRegionFilters() : null;
-  const regionGroups = buildRegionGroups(usableNames, providerNames, filters);
-  const generatedGroups = buildGeneratedGroups(regionGroups);
+  // Protocol lanes need inline node fields (type/network/reality-opts).
+  // Provider membership is invisible here, and a mixed profile's region
+  // groups also carry provider members a lane would silently drop, so any
+  // provider presence disables lane mode entirely.
+  const proxyByName = new Map(proxies.map((proxy) => [proxy.name, proxy]));
+  const protocolLanes = providerNames.length === 0
+    ? detectProtocolLanes(usableNames, proxyByName)
+    : new Map();
+  const regionGroups = buildRegionGroups(
+    usableNames,
+    providerNames,
+    filters,
+    protocolLanes,
+  );
+  const generatedGroups = buildGeneratedGroups(regionGroups, protocolLanes);
 
   validateGeneratedNames({
     proxyNames,
@@ -276,13 +320,85 @@ function main(config) {
   return fixed;
 }
 
-function buildRegionGroups(proxyNames, providerNames, filters) {
+function bucketByRegion(proxyNames) {
   const buckets = Object.fromEntries(REGION_ORDER.map((name) => [name, []]));
 
   for (const proxyName of proxyNames) {
     const matched = REGIONS.find((region) => region.re.test(proxyName));
     buckets[matched ? matched.id : "Other"].push(proxyName);
   }
+
+  return buckets;
+}
+
+// Classify an inline node by protocol fields, never by name: names are
+// user-facing labels, fields are what the core dials. XHTTP wins over
+// reality-opts because the transport decides the failure mode (CDN path vs
+// direct), and a CDN-fronted node is the last-resort lane member either way.
+function classifyProtocol(proxy) {
+  const type = typeof proxy.type === "string" ? proxy.type.toLowerCase() : "";
+  const network = typeof proxy.network === "string"
+    ? proxy.network.toLowerCase()
+    : "";
+
+  if (type === "anytls") return "anytls";
+  if (type === "hysteria2") return "hysteria2";
+  if (type === "vless" && network === "xhttp") return "xhttp";
+  if (
+    type === "vless" &&
+    isPlainObject(proxy["reality-opts"]) &&
+    Object.keys(proxy["reality-opts"]).length > 0
+  ) {
+    return "reality";
+  }
+  return "other";
+}
+
+// A region qualifies as a protocol lane when its inline nodes are protocol
+// variants — exactly one AnyTLS and one Reality, at most one of every other
+// class. Two nodes of the same class mean a server pool, where latency-based
+// url-test selection is the right tool and behavior stays unchanged.
+function detectProtocolLanes(proxyNames, proxyByName) {
+  const lanes = new Map();
+  const buckets = bucketByRegion(proxyNames);
+
+  for (const region of REGION_ORDER) {
+    const members = buckets[region];
+    if (members.length === 0) continue;
+
+    const byClass = {};
+    let qualifies = true;
+    for (const name of members) {
+      const protocolClass = classifyProtocol(proxyByName.get(name) ?? {});
+      if (byClass[protocolClass]) {
+        qualifies = false;
+        break;
+      }
+      byClass[protocolClass] = name;
+    }
+    if (!qualifies || !byClass.anytls || !byClass.reality) continue;
+
+    lanes.set(region, {
+      region,
+      byClass,
+      // Every member appears exactly once: classes partition the bucket
+      // and each class holds at most one node.
+      ordered: PROTOCOL_LANE_ORDER.map((protocolClass) => byClass[protocolClass])
+        .filter(Boolean),
+      udpCapable: Object.fromEntries(
+        Object.entries(byClass).map(([protocolClass, name]) => [
+          protocolClass,
+          proxyByName.get(name)?.udp !== false,
+        ]),
+      ),
+    });
+  }
+
+  return lanes;
+}
+
+function buildRegionGroups(proxyNames, providerNames, filters, protocolLanes = new Map()) {
+  const buckets = bucketByRegion(proxyNames);
 
   return REGION_ORDER.flatMap((name) => {
     const members = buckets[name];
@@ -292,7 +408,7 @@ function buildRegionGroups(proxyNames, providerNames, filters) {
       return [makeProviderRegionGroup(name, members, providerNames, filters[name])];
     }
     if (members.length === 0) return [];
-    return [makeRegionGroup(name, members)];
+    return [makeRegionGroup(name, members, protocolLanes.get(name))];
   });
 }
 
@@ -334,7 +450,25 @@ function makeProviderRegionGroup(name, inlineMembers, providerNames, filterPair)
   return group;
 }
 
-function makeRegionGroup(name, proxies) {
+function makeRegionGroup(name, proxies, lane) {
+  if (lane) {
+    // Protocol lane: preference order, first alive wins. Fallback reacts to
+    // failure, not degradation — an alive-but-slow AnyTLS keeps daily
+    // traffic (its small-request advantage survives loss), while streaming
+    // defaults to the Reality node in its service group. No tolerance field:
+    // that is a url-test concept and means nothing here.
+    return {
+      name,
+      type: "fallback",
+      proxies: [...lane.ordered],
+      url: SETTINGS.testUrl,
+      interval: SETTINGS.testInterval,
+      timeout: SETTINGS.testTimeout,
+      lazy: true,
+      icon: icon(name),
+    };
+  }
+
   const group = {
     name,
     proxies: [...proxies],
@@ -359,25 +493,77 @@ function makeRegionGroup(name, proxies) {
   };
 }
 
-function buildGeneratedGroups(regionGroups) {
+function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
   const availableRegions = regionGroups.map((group) => group.name);
   const availableSet = new Set(availableRegions);
+
+  // Only the region Proxy would already default to gets its nodes scattered
+  // into service groups. Scattering any other lane would silently move
+  // service defaults to a different egress region; non-primary lanes still
+  // work as fallback region groups, they just do not rewrite defaults.
+  const proxyDefaultRegion = ["US", "JP", "SG", "CN", "Other"]
+    .find((region) => availableSet.has(region));
+  const lane = proxyDefaultRegion
+    ? protocolLanes.get(proxyDefaultRegion)
+    : undefined;
+
+  // Targets this builder may emit in lane mode. Lists are filtered against
+  // it so a construction mistake drops a target instead of emitting a
+  // dangling reference; validateGroupReferences remains the hard check.
+  const knownTargets = new Set([
+    ...availableSet,
+    ...BUILTIN_OUTBOUNDS,
+    GROUP.proxy,
+    GROUP.apnsFallback,
+    ...(lane ? lane.ordered : []),
+  ]);
+  const known = (targets) => dedupe(targets)
+    .filter((target) => knownTargets.has(target));
+  const otherRegions = (order) => order
+    .filter((region) => region !== lane?.region && availableSet.has(region));
 
   const proxyGroup = {
     name: GROUP.proxy,
     type: "select",
-    proxies: filterTargets(["US", "JP", "SG", "CN", "Other", "DIRECT"], availableSet),
+    proxies: lane
+      ? known([
+        lane.region,
+        ...lane.ordered,
+        ...otherRegions(["US", "JP", "SG", "CN", "Other"]),
+        "DIRECT",
+      ])
+      : filterTargets(["US", "JP", "SG", "CN", "Other", "DIRECT"], availableSet),
     icon: icon(GROUP.proxy),
   };
 
   const finalGroup = {
     name: GROUP.final,
     type: "select",
-    proxies: filterTargets([GROUP.proxy, "DIRECT", "CN", "US", "JP", "SG", "Other"], availableSet),
+    proxies: lane
+      ? known([
+        GROUP.proxy,
+        "DIRECT",
+        lane.region,
+        ...lane.ordered,
+        ...otherRegions(["CN", "US", "JP", "SG", "Other"]),
+      ])
+      : filterTargets([GROUP.proxy, "DIRECT", "CN", "US", "JP", "SG", "Other"], availableSet),
     icon: icon(GROUP.final),
   };
 
-  const apnsTargets = filterTargets(APNS_ORDER, availableSet);
+  // Push wants reliability, not the daily lane's small-request preference:
+  // Reality's independent connections first, then the rest of the lane,
+  // then the usual non-mainland region order.
+  const apnsTargets = lane
+    ? known([
+      lane.byClass.reality,
+      lane.byClass.anytls,
+      lane.byClass.hysteria2,
+      lane.byClass.xhttp,
+      ...otherRegions(APNS_ORDER),
+      "DIRECT",
+    ])
+    : filterTargets(APNS_ORDER, availableSet);
   const apnsFallback = makeFallbackGroup(
     GROUP.apnsFallback,
     apnsTargets.length > 0 ? apnsTargets : [GROUP.proxy],
@@ -386,10 +572,18 @@ function buildGeneratedGroups(regionGroups) {
   const applePush = {
     name: GROUP.applePush,
     type: "select",
-    proxies: filterTargets(
-      [GROUP.apnsFallback, GROUP.proxy, "DIRECT", ...REGION_ORDER],
-      availableSet,
-    ),
+    proxies: lane
+      ? known([
+        GROUP.apnsFallback,
+        lane.byClass.reality,
+        GROUP.proxy,
+        "DIRECT",
+        ...REGION_ORDER.filter((region) => availableSet.has(region)),
+      ])
+      : filterTargets(
+        [GROUP.apnsFallback, GROUP.proxy, "DIRECT", ...REGION_ORDER],
+        availableSet,
+      ),
     icon: icon(GROUP.applePush),
   };
 
@@ -406,10 +600,55 @@ function buildGeneratedGroups(regionGroups) {
     icon: icon(GROUP.adBlock),
   };
 
+  const serviceProxies = (service) => {
+    if (!lane) {
+      return filterTargets([...service.targets, "CN"], availableSet);
+    }
+
+    // Lane mode: the Proxy hop is redundant (Proxy defaults to this lane),
+    // so it drops out and the lane nodes scatter in for manual pinning.
+    // Original region options keep their relative order after the nodes,
+    // and CN keeps its trailing-option slot from the non-lane layout.
+    const regions = service.targets.filter(
+      (target) => target !== lane.region && availableSet.has(target),
+    );
+    const cnTail = availableSet.has("CN") && !regions.includes("CN")
+      && lane.region !== "CN"
+      ? ["CN"]
+      : [];
+    const direct = service.targets.includes("DIRECT") ? ["DIRECT"] : [];
+    const { anytls, reality, hysteria2, xhttp, other } = lane.byClass;
+
+    if (REGION_LOCKED_SERVICES.has(service.name)) {
+      return known([...regions, ...lane.ordered, ...cnTail]);
+    }
+    if (service.name === "Steam") {
+      // Downloads are bulk, but the DIRECT-first default is deliberate.
+      return known([
+        "DIRECT", reality, hysteria2, lane.region, anytls, xhttp, other,
+        ...regions, ...cnTail,
+      ]);
+    }
+    if (STREAMING_SERVICES.has(service.name)) {
+      // Bulk defaults to the Reality node: independent connections, no
+      // head-of-line blocking in evening collapse. Hysteria2 is one tap
+      // away for peak video; the lane group is the auto-failover option.
+      // Pinning a node means no automatic switch if it alone dies.
+      return known([
+        reality, hysteria2, lane.region, anytls, xhttp, other,
+        ...regions, ...direct, ...cnTail,
+      ]);
+    }
+    if (service.targets[0] === "DIRECT") {
+      return known(["DIRECT", lane.region, ...lane.ordered, ...regions, ...cnTail]);
+    }
+    return known([lane.region, ...lane.ordered, ...regions, ...direct, ...cnTail]);
+  };
+
   const services = SERVICE_DEFS.map((service) => ({
     name: service.name,
     type: "select",
-    proxies: filterTargets([...service.targets, "CN"], availableSet),
+    proxies: serviceProxies(service),
     icon: icon(service.name),
   }));
 
@@ -417,11 +656,26 @@ function buildGeneratedGroups(regionGroups) {
   // resolved through a direct connection would expose the real public IP, so
   // this group must stay un-leakable no matter what Proxy or Final select.
   // Emitted last: it is a guard, not something you pick while browsing groups.
+  // In lane mode the primary region group is replaced by its UDP-capable
+  // nodes (Hysteria2 native UDP first, then Reality/XHTTP encapsulation):
+  // the lane itself would hand UDP to AnyTLS-over-TCP. Nodes declaring
+  // udp: false are excluded; if none qualify, the region list is unchanged.
+  const laneUdpNodes = lane
+    ? ["hysteria2", "reality", "xhttp"]
+      .filter((protocolClass) => lane.byClass[protocolClass]
+        && lane.udpCapable[protocolClass])
+      .map((protocolClass) => lane.byClass[protocolClass])
+    : [];
   const webrtcGroup = regionGroups.length > 0
     ? {
       name: GROUP.webrtc,
       type: "select",
-      proxies: regionGroups.map((group) => group.name),
+      proxies: laneUdpNodes.length > 0
+        ? known([
+          ...laneUdpNodes,
+          ...availableRegions.filter((region) => region !== lane.region),
+        ])
+        : regionGroups.map((group) => group.name),
       icon: icon(GROUP.webrtc),
     }
     : null;
