@@ -597,4 +597,214 @@ assert.throws(
   );
 }
 
+// Protocol-lane mode: one egress, four protocol variants. The region group
+// becomes a preference fallback (AnyTLS daily), streaming defaults to the
+// Reality node, and nodes scatter into service groups for manual pinning.
+function laneNodes(prefix = "🇺🇸 US") {
+  return [
+    proxy(`${prefix}-Reality`, {
+      type: "vless", udp: true, "reality-opts": { "public-key": "k" },
+    }),
+    proxy(`${prefix}-Xhttp`, { type: "vless", udp: true, network: "xhttp" }),
+    proxy(`${prefix}-Hysteria2`, { type: "hysteria2", udp: true }),
+    proxy(`${prefix}-AnyTLS`, { type: "anytls", udp: true }),
+  ];
+}
+
+{
+  const output = main({
+    proxies: [...laneNodes(), proxy("🇯🇵 JP-01"), proxy("🇨🇳 CN-01")],
+  });
+  const us = groupByName(output, "US");
+  assert.equal(us.type, "fallback");
+  assert.deepEqual(us.proxies, [
+    "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2", "🇺🇸 US-Xhttp",
+  ]);
+  assert.equal(us.interval, 600);
+  assert.equal(us.timeout, 5000);
+  assert.equal(us.lazy, true);
+  assert.equal(us.tolerance, undefined, "fallback has no tolerance");
+
+  assert.deepEqual(groupByName(output, GROUP.proxy).proxies, [
+    "US", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2",
+    "🇺🇸 US-Xhttp", "JP", "CN", "DIRECT",
+  ]);
+  assert.deepEqual(groupByName(output, GROUP.final).proxies, [
+    GROUP.proxy, "DIRECT", "US", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality",
+    "🇺🇸 US-Hysteria2", "🇺🇸 US-Xhttp", "CN", "JP",
+  ]);
+  // Interactive services default to the lane; region options keep order.
+  assert.deepEqual(groupByName(output, "OpenAI").proxies, [
+    "US", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2",
+    "🇺🇸 US-Xhttp", "JP", "CN",
+  ]);
+  assert.deepEqual(groupByName(output, "Telegram").proxies, [
+    "US", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2",
+    "🇺🇸 US-Xhttp", "JP", "CN",
+  ]);
+  // Streaming defaults to Reality, Hysteria2 one tap away.
+  assert.deepEqual(groupByName(output, "YouTube").proxies, [
+    "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2", "US", "🇺🇸 US-AnyTLS",
+    "🇺🇸 US-Xhttp", "JP", "CN",
+  ]);
+  assert.equal(groupByName(output, "Netflix").proxies[0], "🇺🇸 US-Reality");
+  assert.equal(groupByName(output, "Netflix").proxies[1], "🇺🇸 US-Hysteria2");
+  // DIRECT-first services keep DIRECT first.
+  assert.deepEqual(groupByName(output, "Apple").proxies.slice(0, 2), ["DIRECT", "US"]);
+  assert.deepEqual(groupByName(output, "Steam").proxies.slice(0, 3), [
+    "DIRECT", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2",
+  ]);
+  // Region-locked services keep region order; nodes only append.
+  assert.deepEqual(groupByName(output, "Bahamut").proxies, [
+    "CN", "JP", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2",
+    "🇺🇸 US-Xhttp",
+  ]);
+  // WebRTC: UDP-capable lane nodes only, AnyTLS excluded, never DIRECT.
+  assert.deepEqual(groupByName(output, GROUP.webrtc).proxies, [
+    "🇺🇸 US-Hysteria2", "🇺🇸 US-Reality", "🇺🇸 US-Xhttp", "CN", "JP",
+  ]);
+  // APNs: Reality first for reliability, DIRECT remains the last resort.
+  assert.deepEqual(groupByName(output, GROUP.apnsFallback).proxies, [
+    "🇺🇸 US-Reality", "🇺🇸 US-AnyTLS", "🇺🇸 US-Hysteria2", "🇺🇸 US-Xhttp",
+    "JP", "CN", "DIRECT",
+  ]);
+  assert.equal(groupByName(output, GROUP.applePush).proxies[1], "🇺🇸 US-Reality");
+  // Groups-only change: the rule list is untouched.
+  assert.deepEqual(output.rules, buildRules(true));
+}
+
+// A server pool (two Reality nodes) is not a protocol lane: url-test and
+// the original service defaults stay exactly as they were.
+{
+  const output = main({
+    proxies: [
+      ...laneNodes(),
+      proxy("🇺🇸 US-Reality-2", {
+        type: "vless", "reality-opts": { "public-key": "k" },
+      }),
+    ],
+  });
+  assert.equal(groupByName(output, "US").type, "url-test");
+  assert.equal(groupByName(output, "YouTube").proxies[0], GROUP.proxy);
+  assert(!groupByName(output, "YouTube").proxies.includes("🇺🇸 US-AnyTLS"));
+}
+
+// No AnyTLS, or two unclassified extras, also disqualifies the lane.
+{
+  const noAnytls = main({ proxies: laneNodes().filter((n) => n.type !== "anytls") });
+  assert.equal(groupByName(noAnytls, "US").type, "url-test");
+
+  const twoOthers = main({
+    proxies: [...laneNodes(), proxy("🇺🇸 US-SS1"), proxy("🇺🇸 US-SS2")],
+  });
+  assert.equal(groupByName(twoOthers, "US").type, "url-test");
+}
+
+// Provider presence disables lane mode: membership is invisible and the
+// region group must keep carrying provider members.
+{
+  const output = main({
+    proxies: laneNodes(),
+    "proxy-providers": { p1: { type: "http", url: "https://example.invalid/sub" } },
+  });
+  const us = groupByName(output, "US");
+  assert.equal(us.type, "select");
+  assert.deepEqual(us.use, ["p1"]);
+  assert.equal(groupByName(output, "YouTube").proxies[0], GROUP.proxy);
+}
+
+// Missing Hysteria2/XHTTP and one extra unclassified node still qualify.
+{
+  const output = main({
+    proxies: [
+      proxy("🇺🇸 US-AnyTLS", { type: "anytls", udp: true }),
+      proxy("🇺🇸 US-Reality", {
+        type: "vless", udp: true, "reality-opts": { "public-key": "k" },
+      }),
+      proxy("🇺🇸 US-SS"),
+    ],
+  });
+  assert.deepEqual(groupByName(output, "US").proxies, [
+    "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-SS",
+  ]);
+  assert.deepEqual(groupByName(output, "YouTube").proxies, [
+    "🇺🇸 US-Reality", "US", "🇺🇸 US-AnyTLS", "🇺🇸 US-SS",
+  ]);
+  assert.deepEqual(groupByName(output, GROUP.webrtc).proxies, ["🇺🇸 US-Reality"]);
+  assert.deepEqual(groupByName(output, GROUP.apnsFallback).proxies, [
+    "🇺🇸 US-Reality", "🇺🇸 US-AnyTLS", "DIRECT",
+  ]);
+}
+
+// Duplicate names are renamed before classification, so the lane sees the
+// final names and still qualifies.
+{
+  const output = main({
+    proxies: [
+      proxy("🇺🇸 US-Node", { type: "anytls", udp: true }),
+      proxy("🇺🇸 US-Node", {
+        type: "vless", udp: true, "reality-opts": { "public-key": "k" },
+      }),
+    ],
+  });
+  assert.deepEqual(groupByName(output, "US").proxies, [
+    "🇺🇸 US-Node", "🇺🇸 US-Node (2)",
+  ]);
+}
+
+// Two qualifying regions both become fallback lanes; only the primary
+// (Proxy-default) region's nodes scatter into service groups.
+{
+  const output = main({
+    proxies: [...laneNodes(), ...laneNodes("🇯🇵 JP")],
+  });
+  assert.equal(groupByName(output, "US").type, "fallback");
+  assert.equal(groupByName(output, "JP").type, "fallback");
+  assert.deepEqual(groupByName(output, "JP").proxies, [
+    "🇯🇵 JP-AnyTLS", "🇯🇵 JP-Reality", "🇯🇵 JP-Hysteria2", "🇯🇵 JP-Xhttp",
+  ]);
+  const youtube = groupByName(output, "YouTube").proxies;
+  assert(youtube.includes("🇺🇸 US-Reality"));
+  assert(!youtube.includes("🇯🇵 JP-Reality"), "non-primary nodes must not scatter");
+  assert(youtube.includes("JP"), "JP region option remains");
+}
+
+// A qualifying non-default region (JP lane behind a US pool) becomes a
+// fallback lane but must not move service defaults to another egress.
+{
+  const output = main({
+    proxies: [proxy("🇺🇸 US-01"), proxy("🇺🇸 US-02"), ...laneNodes("🇯🇵 JP")],
+  });
+  assert.equal(groupByName(output, "US").type, "url-test");
+  assert.equal(groupByName(output, "JP").type, "fallback");
+  assert.equal(groupByName(output, GROUP.proxy).proxies[0], "US");
+  assert.equal(groupByName(output, "YouTube").proxies[0], GROUP.proxy);
+  assert(!groupByName(output, "YouTube").proxies.includes("🇯🇵 JP-Reality"));
+}
+
+// WebRTC respects udp: false declarations; with no UDP-capable lane node
+// the region list is unchanged instead of handing UDP to the lane.
+{
+  const partial = main({
+    proxies: [
+      proxy("🇺🇸 US-AnyTLS", { type: "anytls", udp: true }),
+      proxy("🇺🇸 US-Reality", {
+        type: "vless", udp: true, "reality-opts": { "public-key": "k" },
+      }),
+      proxy("🇺🇸 US-Hysteria2", { type: "hysteria2", udp: false }),
+    ],
+  });
+  assert.deepEqual(groupByName(partial, GROUP.webrtc).proxies, ["🇺🇸 US-Reality"]);
+
+  const none = main({
+    proxies: [
+      proxy("🇺🇸 US-AnyTLS", { type: "anytls", udp: true }),
+      proxy("🇺🇸 US-Reality", {
+        type: "vless", udp: false, "reality-opts": { "public-key": "k" },
+      }),
+    ],
+  });
+  assert.deepEqual(groupByName(none, GROUP.webrtc).proxies, ["US"]);
+}
+
 console.log("Stele tests passed");

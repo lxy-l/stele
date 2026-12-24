@@ -47,6 +47,47 @@ uses a one-member `select` group. Provider-backed region groups carry
 a region can end up empty, and the default `COMPATIBLE` fallback is a
 direct-type outbound that would silently leak.
 
+## Protocol lanes
+
+A region whose inline nodes are protocol variants of one egress — exactly
+one AnyTLS and one Reality (VLESS with `reality-opts`), at most one
+Hysteria2, one XHTTP and one unclassified node — is not a server pool, and
+latency-based `url-test` selection measures the wrong thing for it: AnyTLS
+session reuse looks slow on a cold health check (an extra round trip) and
+fast on real small requests, which no health check can see. Such a region
+group becomes a preference-ordered `fallback` lane instead:
+
+`AnyTLS -> Reality -> Hysteria2 -> XHTTP -> other`
+
+Classification reads node fields (`type`, `network`, `reality-opts`), never
+names; XHTTP wins over `reality-opts` because the transport decides the
+failure mode. Two nodes of the same class mean a pool, and pool behavior is
+unchanged. Provider-backed and mixed profiles never enter lane mode:
+provider membership and node fields are invisible to the script, and a lane
+built from inline members alone would silently drop provider members.
+
+Only the region `Proxy` would already default to (first available of
+`US -> JP -> SG -> CN -> Other`) is the primary lane. Its nodes scatter into
+service groups for manual pinning, replacing the redundant `Proxy` hop:
+interactive services default to the lane group, streaming services
+(YouTube, Netflix, Disney+, HBO, PrimeVideo, TikTok, Emby) default to the
+Reality node with Hysteria2 next for evening-peak video, Steam keeps
+`DIRECT` first then Reality, and region-locked Bahamut/BiliIntl keep their
+region order with nodes appended. Non-primary lanes still work as fallback
+region groups but never move service defaults to another egress region.
+`WebRTC` replaces the primary region with its UDP-capable nodes
+(Hysteria2, Reality, XHTTP; AnyTLS-over-TCP and `udp: false` nodes are
+excluded), and `APNs-Fallback` checks Reality before AnyTLS because push
+wants connection reliability over small-request latency.
+
+Accepted tradeoffs: `fallback` reacts to failure, not degradation, so an
+alive-but-slow AnyTLS keeps daily traffic while streaming sits on Reality;
+a streaming default pinned to the Reality node does not auto-switch if that
+node alone dies (the lane group and Hysteria2 are one manual tap away in the
+same service group). After upgrading, clients with `store-selected` may
+keep earlier manual selections and mask the new defaults — clear the stored
+selection once if a group does not show the expected default.
+
 ## Apple Push
 
 APNs remains independently controllable:
@@ -246,8 +287,9 @@ configuration that satisfies both.
 All guards run after the private/LAN DIRECT rules and before every DIRECT rule
 that can capture public traffic, because `RS_CNIP` or `MATCH,DIRECT` would
 otherwise claim the flow and expose the real public IP. The `WebRTC` group
-holds region groups only, so a DIRECT selection on `Proxy` or `Final` cannot
-undo the protection.
+holds region groups only — in protocol-lane mode, the primary region's
+UDP-capable nodes plus the other region groups — so a DIRECT selection on
+`Proxy` or `Final` cannot undo the protection.
 
 The guards and the `WebRTC` group are generated whenever region groups exist,
 which is every profile Stele actually rebuilds. A profile with no usable nodes
