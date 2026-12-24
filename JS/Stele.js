@@ -1,4 +1,4 @@
-// Version: 2026.12.24.0849
+// Version: 2026.12.24.0939
 // Stele for Hako — routing-only post-merge override.
 //
 // Owns:    proxy-groups, rule-providers, rules. Custom rules supplied via a
@@ -171,20 +171,20 @@ const ICONS = Object.freeze({
 const SERVICE_DEFS = Object.freeze([
   { name: "Apple", targets: ["DIRECT", GROUP.proxy, "US", "JP", "SG"] },
   // Explicit Siri AI and Private Relay exceptions use US by default.
-  { name: GROUP.appleAI, targets: ["US", GROUP.proxy, "JP", "SG", "DIRECT"] },
-  { name: "Google", targets: [GROUP.proxy, "US", "JP", "SG", "DIRECT"] },
+  { name: GROUP.appleAI, targets: ["US", GROUP.proxy, "JP", "SG"] },
+  { name: "Google", targets: [GROUP.proxy, "US", "JP", "SG"] },
   { name: "Microsoft", targets: ["DIRECT", GROUP.proxy, "US", "JP"] },
   { name: "OpenAI", targets: ["US", "JP", "SG", GROUP.proxy] },
   { name: "Anthropic", targets: ["US", "JP", "SG", GROUP.proxy] },
-  { name: "GitHub", targets: [GROUP.proxy, "US", "JP", "SG", "DIRECT"] },
+  { name: "GitHub", targets: [GROUP.proxy, "US", "JP", "SG"] },
   { name: "Telegram", targets: [GROUP.proxy, "SG", "US", "JP", "Other"] },
   { name: "X", targets: [GROUP.proxy, "US", "JP", "SG", "Other"] },
-  { name: "Cloudflare", targets: [GROUP.proxy, "DIRECT", "US", "JP", "SG"] },
+  { name: "Cloudflare", targets: [GROUP.proxy, "US", "JP", "SG"] },
   { name: "Cloudflare CN", targets: ["DIRECT", GROUP.proxy, "US", "JP", "SG"] },
-  { name: "Amazon", targets: [GROUP.proxy, "US", "JP", "SG", "DIRECT"] },
+  { name: "Amazon", targets: [GROUP.proxy, "US", "JP", "SG"] },
   { name: "TikTok", targets: [GROUP.proxy, "US", "JP", "SG", "Other"] },
   { name: "Disney+", targets: [GROUP.proxy, "US", "JP", "SG", "Other"] },
-  { name: "Spotify", targets: [GROUP.proxy, "US", "JP", "SG", "DIRECT"] },
+  { name: "Spotify", targets: [GROUP.proxy, "US", "JP", "SG"] },
   { name: "Meta", targets: [GROUP.proxy, "US", "JP", "SG", "Other"] },
   { name: "Emby", targets: [GROUP.proxy, "DIRECT", "US", "JP", "SG", "Other"] },
   { name: "YouTube", targets: [GROUP.proxy, "US", "JP", "SG", "CN"] },
@@ -507,6 +507,12 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
     ? protocolLanes.get(proxyDefaultRegion)
     : undefined;
 
+  // Single-region lane: the region group would duplicate Proxy, so Proxy
+  // itself becomes the fallback lane and no region group is emitted.
+  // Service groups reference the lane through laneRef either way.
+  const singleLane = Boolean(lane) && availableRegions.length === 1;
+  const laneRef = singleLane ? GROUP.proxy : lane?.region;
+
   // Targets this builder may emit in lane mode. Lists are filtered against
   // it so a construction mistake drops a target instead of emitting a
   // dangling reference; validateGroupReferences remains the hard check.
@@ -522,19 +528,33 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
   const otherRegions = (order) => order
     .filter((region) => region !== lane?.region && availableSet.has(region));
 
-  const proxyGroup = {
-    name: GROUP.proxy,
-    type: "select",
-    proxies: lane
-      ? known([
-        lane.region,
-        ...lane.ordered,
-        ...otherRegions(["US", "JP", "SG", "CN", "Other"]),
-        "DIRECT",
-      ])
-      : filterTargets(["US", "JP", "SG", "CN", "Other", "DIRECT"], availableSet),
-    icon: icon(GROUP.proxy),
-  };
+  const proxyGroup = singleLane
+    ? {
+      // No DIRECT in the fallback chain: nodes all dead must not silently
+      // fall through to direct egress. Global direct lives on Final and
+      // the default-direct service groups.
+      name: GROUP.proxy,
+      type: "fallback",
+      proxies: [...lane.ordered],
+      url: SETTINGS.testUrl,
+      interval: SETTINGS.testInterval,
+      timeout: SETTINGS.testTimeout,
+      lazy: true,
+      icon: icon(GROUP.proxy),
+    }
+    : {
+      name: GROUP.proxy,
+      type: "select",
+      proxies: lane
+        ? known([
+          lane.region,
+          ...lane.ordered,
+          ...otherRegions(["US", "JP", "SG", "CN", "Other"]),
+          "DIRECT",
+        ])
+        : filterTargets(["US", "JP", "SG", "CN", "Other", "DIRECT"], availableSet),
+      icon: icon(GROUP.proxy),
+    };
 
   const finalGroup = {
     name: GROUP.final,
@@ -542,12 +562,13 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
     proxies: lane
       ? known([
         GROUP.proxy,
-        "DIRECT",
-        lane.region,
-        ...lane.ordered,
+        laneRef,
         ...otherRegions(["CN", "US", "JP", "SG", "Other"]),
+        // Single-lane Proxy is a fallback without DIRECT, so Final carries
+        // the global direct escape instead.
+        ...(singleLane ? ["DIRECT"] : []),
       ])
-      : filterTargets([GROUP.proxy, "DIRECT", "CN", "US", "JP", "SG", "Other"], availableSet),
+      : filterTargets([GROUP.proxy, "CN", "US", "JP", "SG", "Other"], availableSet),
     icon: icon(GROUP.final),
   };
 
@@ -575,10 +596,11 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
     proxies: lane
       ? known([
         GROUP.apnsFallback,
-        lane.byClass.reality,
         GROUP.proxy,
         "DIRECT",
-        ...REGION_ORDER.filter((region) => availableSet.has(region)),
+        ...REGION_ORDER.filter(
+          (region) => availableSet.has(region) && region !== (singleLane ? lane.region : null),
+        ),
       ])
       : filterTargets(
         [GROUP.apnsFallback, GROUP.proxy, "DIRECT", ...REGION_ORDER],
@@ -606,9 +628,11 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
     }
 
     // Lane mode: the Proxy hop is redundant (Proxy defaults to this lane),
-    // so it drops out and the lane nodes scatter in for manual pinning.
-    // Original region options keep their relative order after the nodes,
-    // and CN keeps its trailing-option slot from the non-lane layout.
+    // so it drops out. Lane nodes scatter only where per-service protocol
+    // pinning has a real use (streaming peak-hour Hysteria2, Steam bulk);
+    // interactive services just follow the lane, and protocol pinning
+    // lives on the Proxy group. Original region options keep their
+    // relative order, and CN keeps its trailing-option slot.
     const regions = service.targets.filter(
       (target) => target !== lane.region && availableSet.has(target),
     );
@@ -620,12 +644,12 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
     const { anytls, reality, hysteria2, xhttp, other } = lane.byClass;
 
     if (REGION_LOCKED_SERVICES.has(service.name)) {
-      return known([...regions, ...lane.ordered, ...cnTail]);
+      return known([...regions, laneRef, ...cnTail]);
     }
     if (service.name === "Steam") {
       // Downloads are bulk, but the DIRECT-first default is deliberate.
       return known([
-        "DIRECT", reality, hysteria2, lane.region, anytls, xhttp, other,
+        "DIRECT", reality, hysteria2, laneRef, anytls, xhttp, other,
         ...regions, ...cnTail,
       ]);
     }
@@ -635,14 +659,14 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
       // away for peak video; the lane group is the auto-failover option.
       // Pinning a node means no automatic switch if it alone dies.
       return known([
-        reality, hysteria2, lane.region, anytls, xhttp, other,
+        reality, hysteria2, laneRef, anytls, xhttp, other,
         ...regions, ...direct, ...cnTail,
       ]);
     }
     if (service.targets[0] === "DIRECT") {
-      return known(["DIRECT", lane.region, ...lane.ordered, ...regions, ...cnTail]);
+      return known(["DIRECT", laneRef, ...regions, ...cnTail]);
     }
-    return known([lane.region, ...lane.ordered, ...regions, ...direct, ...cnTail]);
+    return known([laneRef, ...regions, ...direct, ...cnTail]);
   };
 
   const services = SERVICE_DEFS.map((service) => ({
@@ -675,7 +699,9 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
           ...laneUdpNodes,
           ...availableRegions.filter((region) => region !== lane.region),
         ])
-        : regionGroups.map((group) => group.name),
+        : singleLane
+          ? [GROUP.proxy]
+          : regionGroups.map((group) => group.name),
       icon: icon(GROUP.webrtc),
     }
     : null;
@@ -683,7 +709,7 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
   return [
     proxyGroup,
     finalGroup,
-    ...regionGroups,
+    ...(singleLane ? [] : regionGroups),
     apnsFallback,
     applePush,
     ...services,

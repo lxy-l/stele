@@ -630,18 +630,11 @@ function laneNodes(prefix = "🇺🇸 US") {
     "🇺🇸 US-Xhttp", "JP", "CN", "DIRECT",
   ]);
   assert.deepEqual(groupByName(output, GROUP.final).proxies, [
-    GROUP.proxy, "DIRECT", "US", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality",
-    "🇺🇸 US-Hysteria2", "🇺🇸 US-Xhttp", "CN", "JP",
+    GROUP.proxy, "US", "CN", "JP",
   ]);
-  // Interactive services default to the lane; region options keep order.
-  assert.deepEqual(groupByName(output, "OpenAI").proxies, [
-    "US", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2",
-    "🇺🇸 US-Xhttp", "JP", "CN",
-  ]);
-  assert.deepEqual(groupByName(output, "Telegram").proxies, [
-    "US", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2",
-    "🇺🇸 US-Xhttp", "JP", "CN",
-  ]);
+  // Interactive services follow the lane only; no scattered nodes.
+  assert.deepEqual(groupByName(output, "OpenAI").proxies, ["US", "JP", "CN"]);
+  assert.deepEqual(groupByName(output, "Telegram").proxies, ["US", "JP", "CN"]);
   // Streaming defaults to Reality, Hysteria2 one tap away.
   assert.deepEqual(groupByName(output, "YouTube").proxies, [
     "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2", "US", "🇺🇸 US-AnyTLS",
@@ -654,11 +647,8 @@ function laneNodes(prefix = "🇺🇸 US") {
   assert.deepEqual(groupByName(output, "Steam").proxies.slice(0, 3), [
     "DIRECT", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2",
   ]);
-  // Region-locked services keep region order; nodes only append.
-  assert.deepEqual(groupByName(output, "Bahamut").proxies, [
-    "CN", "JP", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2",
-    "🇺🇸 US-Xhttp",
-  ]);
+  // Region-locked services keep region order; the lane group appends.
+  assert.deepEqual(groupByName(output, "Bahamut").proxies, ["CN", "JP", "US"]);
   // WebRTC: UDP-capable lane nodes only, AnyTLS excluded, never DIRECT.
   assert.deepEqual(groupByName(output, GROUP.webrtc).proxies, [
     "🇺🇸 US-Hysteria2", "🇺🇸 US-Reality", "🇺🇸 US-Xhttp", "CN", "JP",
@@ -668,7 +658,7 @@ function laneNodes(prefix = "🇺🇸 US") {
     "🇺🇸 US-Reality", "🇺🇸 US-AnyTLS", "🇺🇸 US-Hysteria2", "🇺🇸 US-Xhttp",
     "JP", "CN", "DIRECT",
   ]);
-  assert.equal(groupByName(output, GROUP.applePush).proxies[1], "🇺🇸 US-Reality");
+  assert.equal(groupByName(output, GROUP.applePush).proxies[1], GROUP.proxy);
   // Groups-only change: the rule list is untouched.
   assert.deepEqual(output.rules, buildRules(true));
 }
@@ -724,11 +714,11 @@ function laneNodes(prefix = "🇺🇸 US") {
       proxy("🇺🇸 US-SS"),
     ],
   });
-  assert.deepEqual(groupByName(output, "US").proxies, [
+  assert.deepEqual(groupByName(output, GROUP.proxy).proxies, [
     "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-SS",
   ]);
   assert.deepEqual(groupByName(output, "YouTube").proxies, [
-    "🇺🇸 US-Reality", "US", "🇺🇸 US-AnyTLS", "🇺🇸 US-SS",
+    "🇺🇸 US-Reality", GROUP.proxy, "🇺🇸 US-AnyTLS", "🇺🇸 US-SS",
   ]);
   assert.deepEqual(groupByName(output, GROUP.webrtc).proxies, ["🇺🇸 US-Reality"]);
   assert.deepEqual(groupByName(output, GROUP.apnsFallback).proxies, [
@@ -747,7 +737,7 @@ function laneNodes(prefix = "🇺🇸 US") {
       }),
     ],
   });
-  assert.deepEqual(groupByName(output, "US").proxies, [
+  assert.deepEqual(groupByName(output, GROUP.proxy).proxies, [
     "🇺🇸 US-Node", "🇺🇸 US-Node (2)",
   ]);
 }
@@ -804,7 +794,47 @@ function laneNodes(prefix = "🇺🇸 US") {
       }),
     ],
   });
-  assert.deepEqual(groupByName(none, GROUP.webrtc).proxies, ["US"]);
+  assert.deepEqual(groupByName(none, GROUP.webrtc).proxies, [GROUP.proxy]);
+}
+
+// DIRECT is only offered where direct egress is a real choice: default-
+// direct services, Emby (possibly LAN/self-hosted), and the global/push/
+// adblock escape hatches. Region-locked or blocked services must not
+// offer it (Final carries it only in single-lane mode, tested below).
+{
+  const output = main({ proxies: laneNodes() });
+  for (const name of ["Apple AI", "Google", "GitHub", "Cloudflare", "Amazon", "Spotify"]) {
+    assert(!groupByName(output, name).proxies.includes("DIRECT"), `${name} must not offer DIRECT`);
+  }
+  for (const name of ["Apple", "Microsoft", "Cloudflare CN", "Emby", "Steam", GROUP.adBlock]) {
+    assert(groupByName(output, name).proxies.includes("DIRECT"), `${name} must keep DIRECT`);
+  }
+}
+
+// Single-region lane: no region group; Proxy itself is the fallback lane.
+// Final carries the global DIRECT escape Proxy cannot (fallback chain
+// must not fall through to direct), interactive services follow Proxy,
+// streaming still pins Reality/Hysteria2 nodes.
+{
+  const output = main({ proxies: laneNodes() });
+  assert(!output["proxy-groups"].some((g) => g.name === "US"), "no US group in single-lane mode");
+  const proxy = groupByName(output, GROUP.proxy);
+  assert.equal(proxy.type, "fallback");
+  assert.deepEqual(proxy.proxies, [
+    "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2", "🇺🇸 US-Xhttp",
+  ]);
+  assert(!proxy.proxies.includes("DIRECT"), "fallback chain must not contain DIRECT");
+  assert.deepEqual(groupByName(output, GROUP.final).proxies, [GROUP.proxy, "DIRECT"]);
+  assert.deepEqual(groupByName(output, "OpenAI").proxies, [GROUP.proxy]);
+  assert.deepEqual(groupByName(output, "Apple").proxies, ["DIRECT", GROUP.proxy]);
+  assert.deepEqual(groupByName(output, "YouTube").proxies, [
+    "🇺🇸 US-Reality", "🇺🇸 US-Hysteria2", GROUP.proxy,
+    "🇺🇸 US-AnyTLS", "🇺🇸 US-Xhttp",
+  ]);
+  assert.deepEqual(groupByName(output, GROUP.applePush).proxies, [
+    GROUP.apnsFallback, GROUP.proxy, "DIRECT",
+  ]);
+  assert.deepEqual(output.rules, buildRules(true));
 }
 
 console.log("Stele tests passed");

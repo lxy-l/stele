@@ -45,7 +45,7 @@ with the rename.
 
 A region with 2+ nodes uses `url-test` (600s interval); a one-node region becomes a one-member `select`.
 
-One exception: a region whose inline nodes are protocol variants of one egress — exactly one AnyTLS and one Reality, at most one Hysteria2/XHTTP/other — becomes a preference-ordered `fallback` lane (`AnyTLS -> Reality -> Hysteria2 -> XHTTP`) instead of `url-test`, because a cold health check cannot see AnyTLS session-reuse speed on real small requests. The primary lane's nodes also appear directly in service groups for manual pinning: interactive services default to the lane, streaming services (YouTube, Netflix, Disney+, HBO, PrimeVideo, TikTok, Emby) default to the Reality node with Hysteria2 next. Server pools (two nodes of the same protocol) and provider-backed profiles keep the behavior above. `fallback` reacts to failure, not degradation; after upgrading, clear any stored group selection once if a default does not take effect (`store-selected`).
+One exception: a region whose inline nodes are protocol variants of one egress — exactly one AnyTLS and one Reality, at most one Hysteria2/XHTTP/other — becomes a preference-ordered `fallback` lane (`AnyTLS -> Reality -> Hysteria2 -> XHTTP`) instead of `url-test`, because a cold health check cannot see AnyTLS session-reuse speed on real small requests. Interactive services follow the lane group; lane nodes appear directly only in streaming service groups (YouTube, Netflix, Disney+, HBO, PrimeVideo, TikTok, Emby), which default to the Reality node with Hysteria2 next for manual peak-hour pinning, and on the Proxy group as the global protocol selector. With a single region, Proxy itself becomes the fallback lane and no region group is emitted. Server pools (two nodes of the same protocol) and provider-backed profiles keep the behavior above. `fallback` reacts to failure, not degradation; after upgrading, clear any stored group selection once if a default does not take effect (`store-selected`).
 
 There is no separate Global-Auto, Global-Fallback, All-Nodes or PROXY-Gate group.
 
@@ -247,7 +247,7 @@ Both can coexist. A region group keeps its inline members and adds provider memb
 For an immutable pin, use a commit SHA instead of `main`, for example:
 
 ```text
-https://raw.githubusercontent.com/lxy-l/stele/2f0864603c77551c8728c6d2c9d4ae14cadd81e8/JS/Stele.js
+https://raw.githubusercontent.com/lxy-l/stele/483e794985f7849ef3b2199e49a9e1ee1e06fee0/JS/Stele.js
 ```
 
 ## Security
