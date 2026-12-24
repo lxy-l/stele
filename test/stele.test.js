@@ -630,7 +630,7 @@ function laneNodes(prefix = "🇺🇸 US") {
     "🇺🇸 US-Xhttp", "JP", "CN", "DIRECT",
   ]);
   assert.deepEqual(groupByName(output, GROUP.final).proxies, [
-    GROUP.proxy, "DIRECT", "US", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality",
+    GROUP.proxy, "US", "🇺🇸 US-AnyTLS", "🇺🇸 US-Reality",
     "🇺🇸 US-Hysteria2", "🇺🇸 US-Xhttp", "CN", "JP",
   ]);
   // Interactive services default to the lane; region options keep order.
@@ -808,3 +808,17 @@ function laneNodes(prefix = "🇺🇸 US") {
 }
 
 console.log("Stele tests passed");
+
+// DIRECT is only offered where direct egress is a real choice: default-
+// direct services, Emby (possibly LAN/self-hosted), and the global/push/
+// adblock escape hatches. Region-locked or blocked services and Final
+// must not offer it.
+{
+  const output = main({ proxies: laneNodes() });
+  for (const name of ["Apple AI", "Google", "GitHub", "Cloudflare", "Amazon", "Spotify", GROUP.final]) {
+    assert(!groupByName(output, name).proxies.includes("DIRECT"), `${name} must not offer DIRECT`);
+  }
+  for (const name of [GROUP.proxy, "Apple", "Microsoft", "Cloudflare CN", "Emby", "Steam", GROUP.adBlock]) {
+    assert(groupByName(output, name).proxies.includes("DIRECT"), `${name} must keep DIRECT`);
+  }
+}

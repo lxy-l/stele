@@ -1,4 +1,4 @@
-// Version: 2026.12.24.0849
+// Version: 2026.12.24.0931
 // Stele for Hako — routing-only post-merge override.
 //
 // Owns:    proxy-groups, rule-providers, rules. Custom rules supplied via a
@@ -171,20 +171,20 @@ const ICONS = Object.freeze({
 const SERVICE_DEFS = Object.freeze([
   { name: "Apple", targets: ["DIRECT", GROUP.proxy, "US", "JP", "SG"] },
   // Explicit Siri AI and Private Relay exceptions use US by default.
-  { name: GROUP.appleAI, targets: ["US", GROUP.proxy, "JP", "SG", "DIRECT"] },
-  { name: "Google", targets: [GROUP.proxy, "US", "JP", "SG", "DIRECT"] },
+  { name: GROUP.appleAI, targets: ["US", GROUP.proxy, "JP", "SG"] },
+  { name: "Google", targets: [GROUP.proxy, "US", "JP", "SG"] },
   { name: "Microsoft", targets: ["DIRECT", GROUP.proxy, "US", "JP"] },
   { name: "OpenAI", targets: ["US", "JP", "SG", GROUP.proxy] },
   { name: "Anthropic", targets: ["US", "JP", "SG", GROUP.proxy] },
-  { name: "GitHub", targets: [GROUP.proxy, "US", "JP", "SG", "DIRECT"] },
+  { name: "GitHub", targets: [GROUP.proxy, "US", "JP", "SG"] },
   { name: "Telegram", targets: [GROUP.proxy, "SG", "US", "JP", "Other"] },
   { name: "X", targets: [GROUP.proxy, "US", "JP", "SG", "Other"] },
-  { name: "Cloudflare", targets: [GROUP.proxy, "DIRECT", "US", "JP", "SG"] },
+  { name: "Cloudflare", targets: [GROUP.proxy, "US", "JP", "SG"] },
   { name: "Cloudflare CN", targets: ["DIRECT", GROUP.proxy, "US", "JP", "SG"] },
-  { name: "Amazon", targets: [GROUP.proxy, "US", "JP", "SG", "DIRECT"] },
+  { name: "Amazon", targets: [GROUP.proxy, "US", "JP", "SG"] },
   { name: "TikTok", targets: [GROUP.proxy, "US", "JP", "SG", "Other"] },
   { name: "Disney+", targets: [GROUP.proxy, "US", "JP", "SG", "Other"] },
-  { name: "Spotify", targets: [GROUP.proxy, "US", "JP", "SG", "DIRECT"] },
+  { name: "Spotify", targets: [GROUP.proxy, "US", "JP", "SG"] },
   { name: "Meta", targets: [GROUP.proxy, "US", "JP", "SG", "Other"] },
   { name: "Emby", targets: [GROUP.proxy, "DIRECT", "US", "JP", "SG", "Other"] },
   { name: "YouTube", targets: [GROUP.proxy, "US", "JP", "SG", "CN"] },
@@ -542,12 +542,11 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
     proxies: lane
       ? known([
         GROUP.proxy,
-        "DIRECT",
         lane.region,
         ...lane.ordered,
         ...otherRegions(["CN", "US", "JP", "SG", "Other"]),
       ])
-      : filterTargets([GROUP.proxy, "DIRECT", "CN", "US", "JP", "SG", "Other"], availableSet),
+      : filterTargets([GROUP.proxy, "CN", "US", "JP", "SG", "Other"], availableSet),
     icon: icon(GROUP.final),
   };
 
