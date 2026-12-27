@@ -235,12 +235,12 @@ stele-regions: [US]
 Only the declared region groups are generated. A single declared region
 drops the region group entirely and lists the provider nodes directly in
 each group: `Proxy` uses every provider unfiltered, service groups use
-every provider filtered by protocol name (streaming Reality/Hysteria2,
-interactive AnyTLS/Reality, `WebRTC` UDP-capable protocols only).
-Every service group defaults to `Proxy` (pinned first), then lists its
-protocol nodes in provider order, with `DIRECT` last where the service
-offers it. The one exception is `Cloudflare CN`, which defaults to
-`DIRECT`, then `Proxy`, then its protocol nodes. This assumes protocol
+every provider filtered by protocol name (every service group lists
+all protocols for per-service control; `WebRTC` UDP-capable protocols
+only). Every service group defaults to `Proxy` (pinned first), then
+lists its protocol nodes in provider order, with `DIRECT` last where
+the service offers it. The exceptions are `Apple` and `Cloudflare CN`,
+which default to `DIRECT`, then `Proxy`, then their protocol nodes. This assumes protocol
 names appear in node names
 (e.g. `US-Reality`, `US-AnyTLS-LC`); a filter matching nothing fails
 closed via `empty-fallback: REJECT`. The field is validated and removed
@@ -285,7 +285,7 @@ Both can coexist. A region group keeps its inline members and adds provider memb
 For an immutable pin, use a commit SHA instead of `main`, for example:
 
 ```text
-https://raw.githubusercontent.com/lxy-l/stele/0f757c04c0556cf37b24ce90654f0ebda2b82ed7/JS/Stele.js
+https://raw.githubusercontent.com/lxy-l/stele/217b503c509e33ba5760ffe311601470dc0396c7/JS/Stele.js
 ```
 
 ## Security

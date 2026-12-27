@@ -898,10 +898,10 @@ function laneNodes(prefix = "🇺🇸 US") {
   // Cloudflare CN is the exception: DIRECT first, then Proxy, then nodes.
   for (const service of SERVICE_DEFS) {
     const group = groupByName(output, service.name);
-    if (service.name === "Cloudflare CN") {
+    if (service.name === "Apple" || service.name === "Cloudflare CN") {
       assert(
         group.filter.startsWith("(?i)^DIRECT$`(?i)^Proxy$`"),
-        "Cloudflare CN defaults to DIRECT",
+        `${service.name} defaults to DIRECT`,
       );
       assert.deepEqual(group.proxies, ["DIRECT", GROUP.proxy]);
       continue;
@@ -918,51 +918,51 @@ function laneNodes(prefix = "🇺🇸 US") {
       assert(!group.filter.includes("^DIRECT$"), `${service.name} has no DIRECT`);
     }
   }
-  // Streaming: Proxy, then Reality/Hysteria2 nodes (Emby: DIRECT last).
+  // Streaming: Proxy, then all protocol nodes (Emby: DIRECT last).
   const youtube = groupByName(output, "YouTube");
   assert.equal(youtube.type, "select");
   assert.deepEqual(youtube.use, ["p1", "p2"]);
-  assert.equal(youtube.filter, "(?i)^Proxy$`(?i)(?:reality|(?:hysteria2|hy2))");
+  assert.equal(youtube.filter, "(?i)^Proxy$`(?i)(?:anytls|reality|(?:hysteria2|hy2)|xhttp)");
   assert.deepEqual(youtube.proxies, [GROUP.proxy]);
   assert.equal(youtube["empty-fallback"], "REJECT");
   assert.equal(
     groupByName(output, "Emby").filter,
-    "(?i)^Proxy$`(?i)(?:reality|(?:hysteria2|hy2))`(?i)^DIRECT$",
+    "(?i)^Proxy$`(?i)(?:anytls|reality|(?:hysteria2|hy2)|xhttp)`(?i)^DIRECT$",
   );
   assert.deepEqual(groupByName(output, "Emby").proxies, [GROUP.proxy, "DIRECT"]);
-  // Interactive: Proxy, then AnyTLS/Reality nodes. Region-locked
+  // Interactive: Proxy, then all protocol nodes. Region-locked
   // services have no other region to prefer and list nodes the same way.
   for (const name of ["OpenAI", "Google", "Bahamut", "BiliIntl"]) {
     const group = groupByName(output, name);
     assert.deepEqual(group.use, ["p1", "p2"], `${name} uses providers`);
     assert.equal(
       group.filter,
-      "(?i)^Proxy$`(?i)(?:anytls|reality)",
+      "(?i)^Proxy$`(?i)(?:anytls|reality|(?:hysteria2|hy2)|xhttp)",
       `${name} filter`,
     );
     assert.deepEqual(group.proxies, [GROUP.proxy], `${name} members`);
   }
-  // Formerly DIRECT-first services (Microsoft included) now default to
-  // Proxy too; DIRECT stays available as the last member. Cloudflare CN
-  // keeps its DIRECT default (asserted in the loop above).
-  for (const name of ["Apple", "Microsoft"]) {
+  // Microsoft defaults to Proxy; DIRECT stays available as the last
+  // member. Apple and Cloudflare CN keep their DIRECT default
+  // (asserted in the loop above).
+  for (const name of ["Microsoft"]) {
     const group = groupByName(output, name);
     assert.equal(
       group.filter,
-      "(?i)^Proxy$`(?i)(?:anytls|reality)`(?i)^DIRECT$",
+      "(?i)^Proxy$`(?i)(?:anytls|reality|(?:hysteria2|hy2)|xhttp)`(?i)^DIRECT$",
       `${name} filter`,
     );
     assert.deepEqual(group.proxies, [GROUP.proxy, "DIRECT"], `${name} members`);
   }
   assert.equal(
     groupByName(output, "Cloudflare CN").filter,
-    "(?i)^DIRECT$`(?i)^Proxy$`(?i)(?:anytls|reality)",
+    "(?i)^DIRECT$`(?i)^Proxy$`(?i)(?:anytls|reality|(?:hysteria2|hy2)|xhttp)",
   );
-  // Steam: Proxy first, then bulk-protocol nodes, DIRECT last.
+  // Steam: Proxy first, then all protocol nodes, DIRECT last.
   const steam = groupByName(output, "Steam");
   assert.equal(
     steam.filter,
-    "(?i)^Proxy$`(?i)(?:reality|(?:hysteria2|hy2))`(?i)^DIRECT$",
+    "(?i)^Proxy$`(?i)(?:anytls|reality|(?:hysteria2|hy2)|xhttp)`(?i)^DIRECT$",
   );
   assert.deepEqual(steam.proxies, [GROUP.proxy, "DIRECT"]);
   // WebRTC: UDP-capable protocol nodes only, AnyTLS excluded, no DIRECT.
