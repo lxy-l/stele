@@ -1034,4 +1034,84 @@ function laneNodes(prefix = "🇺🇸 US") {
   );
 }
 
+// A declaration matching no inline node must fail loudly: without region
+// groups Proxy would hold only DIRECT and all traffic would egress
+// directly, silently. The error names declared vs actual regions.
+{
+  assert.throws(
+    () => main({
+      proxies: [proxy("🇯🇵 JP-01")],
+      "stele-regions": ["US"],
+    }),
+    /stele-regions declares \[US\] but the inline nodes are in \[JP\]/,
+  );
+  assert.throws(
+    () => main({
+      proxies: [proxy("🇯🇵 JP-01"), proxy("🇸🇬 SG-01")],
+      "stele-regions": ["US", "CN"],
+    }),
+    /declares \[US, CN\] but the inline nodes are in \[JP, SG\]/,
+  );
+  // Matching declaration over inline nodes keeps working.
+  const output = main({
+    proxies: [proxy("🇺🇸 US-01")],
+    "stele-regions": ["US"],
+  });
+  assert(groupByName(output, "US"));
+  assert.equal(groupByName(output, GROUP.proxy).proxies[0], "US");
+}
+
+// Multi-region declaration dropping inline nodes of undeclared regions:
+// warn (filtering can be intentional) but still generate declared groups.
+{
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(" "));
+  let output;
+  try {
+    output = main({
+      proxies: [proxy("🇺🇸 US-01"), proxy("🇯🇵 JP-01")],
+      "stele-regions": ["US", "CN"],
+    });
+  } finally {
+    console.warn = originalWarn;
+  }
+  assert(groupByName(output, "US"));
+  assert.equal(groupByName(output, "JP"), undefined);
+  assert(
+    warnings.some((w) => w.includes("JP-01") && w.includes("undeclared region JP")),
+    `expected undeclared-region warning, got: ${warnings.join(" | ")}`,
+  );
+}
+
+// Mixed profile, single declared region over providers: inline nodes are
+// kept in Proxy (ahead of provider nodes) whatever their region, and do
+// not appear in service/WebRTC groups, which list provider nodes only.
+{
+  const output = main({
+    proxies: [proxy("🇯🇵 JP-inline")],
+    "stele-regions": ["US"],
+    "proxy-providers": { p1: { type: "http", url: "https://example.com/p1.yaml" } },
+  });
+  assert.deepEqual(groupByName(output, GROUP.proxy).proxies, ["🇯🇵 JP-inline"]);
+  assert.deepEqual(groupByName(output, GROUP.proxy).use, ["p1"]);
+  assert.equal(groupByName(output, "YouTube").proxies.includes("🇯🇵 JP-inline"), false);
+  assert.equal(groupByName(output, GROUP.webrtc).proxies, undefined);
+}
+
+// stele-regions and stele-rules together: both declarations are consumed
+// and removed, custom rules survive.
+{
+  const output = main({
+    proxies: [],
+    "stele-regions": ["US"],
+    "stele-rules": ["DOMAIN-SUFFIX,example.com,DIRECT"],
+    "proxy-providers": { p1: { type: "http", url: "https://example.com/p1.yaml" } },
+  });
+  assert.equal(output["stele-regions"], undefined);
+  assert.equal(output["stele-rules"], undefined);
+  assert(output.rules.includes("DOMAIN-SUFFIX,example.com,DIRECT"));
+  assert.equal(groupByName(output, "US"), undefined, "single region: no region group");
+}
+
 console.log("Stele tests passed");

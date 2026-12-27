@@ -236,7 +236,7 @@ Only the declared region groups are generated. A single declared region
 drops the region group entirely and lists the provider nodes directly in
 each group: `Proxy` uses every provider unfiltered, service groups use
 every provider filtered by protocol name (streaming Reality/Hysteria2,
-interactive AnyTLS/Reality, `WebRTC` UDP-capable protocols only), and
+interactive AnyTLS/Reality, `WebRTC` UDP-capable protocols only).
 Every service group defaults to `Proxy` (pinned first), then lists its
 protocol nodes in provider order, with `DIRECT` last where the service
 offers it. The one exception is `Cloudflare CN`, which defaults to
@@ -244,7 +244,18 @@ offers it. The one exception is `Cloudflare CN`, which defaults to
 names appear in node names
 (e.g. `US-Reality`, `US-AnyTLS-LC`); a filter matching nothing fails
 closed via `empty-fallback: REJECT`. The field is validated and removed
-before the core sees it, like `stele-rules`.
+before the core sees it, like `stele-rules`. A declaration matching no
+inline node (and generating no region group) fails the override instead
+of leaving `Proxy` holding only `DIRECT`; inline nodes in undeclared
+regions are dropped with a warning.
+
+Boundaries of provider mode, all consequences of node names being
+invisible to the script: same-named nodes across providers are
+deduplicated by the core in filtered groups (give each provider's nodes
+distinct names, e.g. a suffix); `WebRTC` membership is inferred from
+protocol names, so a node named for Reality/XHTTP/Hysteria2 must actually
+carry UDP; and in a mixed profile, inline nodes appear only in `Proxy`,
+not in service or `WebRTC` groups.
 
 ### What it leaves alone
 

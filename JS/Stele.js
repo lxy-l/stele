@@ -345,6 +345,12 @@ function main(config) {
       protocolLanes,
       declaredRegions,
     );
+  validateDeclaredRegions(
+    declaredRegions,
+    usableNames,
+    regionGroups,
+    singleDeclaredRegion,
+  );
   const generatedGroups = buildGeneratedGroups(regionGroups, protocolLanes, {
     providerNames,
     singleDeclaredRegion,
@@ -385,6 +391,46 @@ function bucketByRegion(proxyNames) {
   }
 
   return buckets;
+}
+
+// A declaration that matches no inline node must not reshape the profile
+// into a silent DIRECT: with no region groups left, Proxy would hold only
+// DIRECT and every rule would egress directly with no sign anything is
+// wrong. Fail the override instead -- the client falls back to the
+// unmodified profile, which is safer than a working-looking leak. Inline
+// nodes outside a multi-region declaration are only warned about: mixing
+// providers with a few inline nodes and filtering by declaration can be
+// intentional, and the declared groups still route. Single-region
+// provider mode keeps inline nodes in Proxy regardless of their region,
+// so nothing is dropped there and neither check applies.
+function validateDeclaredRegions(
+  declaredRegions,
+  usableNames,
+  regionGroups,
+  singleDeclaredRegion,
+) {
+  if (!declaredRegions || singleDeclaredRegion || usableNames.length === 0) {
+    return;
+  }
+  const buckets = bucketByRegion(usableNames);
+  const actualRegions = REGION_ORDER.filter(
+    (name) => buckets[name].length > 0,
+  );
+  if (regionGroups.length === 0) {
+    throw new Error(
+      `stele-regions declares [${declaredRegions.join(", ")}] but the ` +
+      `inline nodes are in [${actualRegions.join(", ")}]; no region ` +
+      "group would be generated and Proxy would default to DIRECT",
+    );
+  }
+  for (const name of actualRegions) {
+    if (declaredRegions.includes(name)) continue;
+    console.warn(
+      `[Stele] inline node(s) ${buckets[name].map((n) => JSON.stringify(n)).join(", ")} ` +
+      `are in undeclared region ${name} and will not appear in any group ` +
+      `(stele-regions: [${declaredRegions.join(", ")}])`,
+    );
+  }
 }
 
 // Classify an inline node by protocol fields, never by name: names are
