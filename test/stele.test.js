@@ -650,8 +650,9 @@ function laneNodes(prefix = "🇺🇸 US") {
   // Region-locked services keep region order; the lane group appends.
   assert.deepEqual(groupByName(output, "Bahamut").proxies, ["CN", "JP", "US"]);
   // WebRTC: UDP-capable lane nodes only, AnyTLS excluded, never DIRECT.
+  // Trailing region groups follow egress preference, not bucketing order.
   assert.deepEqual(groupByName(output, GROUP.webrtc).proxies, [
-    "🇺🇸 US-Hysteria2", "🇺🇸 US-Reality", "🇺🇸 US-Xhttp", "CN", "JP",
+    "🇺🇸 US-Hysteria2", "🇺🇸 US-Reality", "🇺🇸 US-Xhttp", "JP", "CN",
   ]);
   // APNs: Reality first for reliability, DIRECT remains the last resort.
   assert.deepEqual(groupByName(output, GROUP.apnsFallback).proxies, [
@@ -843,6 +844,108 @@ function laneNodes(prefix = "🇺🇸 US") {
     GROUP.apnsFallback, GROUP.proxy, "DIRECT",
   ]);
   assert.deepEqual(output.rules, buildRules(true));
+}
+
+// stele-regions: a shell profile over providers declares which regions
+// the providers populate. Single region drops the region group entirely:
+// Proxy and WebRTC use the providers directly.
+{
+  const output = main({
+    proxies: [],
+    "stele-regions": ["US"],
+    "proxy-providers": {
+      p1: { type: "http", url: "https://example.com/p1.yaml" },
+      p2: { type: "http", url: "https://example.com/p2.yaml" },
+    },
+  });
+  assert.equal(output["stele-regions"], undefined, "declaration must not reach the core");
+  for (const region of ["CN", "US", "JP", "SG", "Other"]) {
+    assert.equal(groupByName(output, region), undefined, `no ${region} group`);
+  }
+  const proxyGroup = groupByName(output, GROUP.proxy);
+  assert.equal(proxyGroup.type, "select");
+  assert.deepEqual(proxyGroup.use, ["p1", "p2"]);
+  assert.equal(proxyGroup.proxies, undefined);
+  assert.equal(proxyGroup["empty-fallback"], "REJECT");
+  assert.deepEqual(groupByName(output, GROUP.final).proxies, [GROUP.proxy, "DIRECT"]);
+  const apns = groupByName(output, GROUP.apnsFallback);
+  assert.equal(apns.type, "fallback");
+  assert.deepEqual(apns.proxies, [GROUP.proxy, "DIRECT"]);
+  assert.deepEqual(groupByName(output, GROUP.applePush).proxies, [
+    GROUP.apnsFallback, GROUP.proxy, "DIRECT",
+  ]);
+  // Region targets collapse onto Proxy; DIRECT keeps its slot.
+  assert.deepEqual(groupByName(output, "OpenAI").proxies, [GROUP.proxy]);
+  assert.deepEqual(groupByName(output, "Apple").proxies, ["DIRECT", GROUP.proxy]);
+  assert.deepEqual(groupByName(output, "Emby").proxies, [GROUP.proxy, "DIRECT"]);
+  assert.deepEqual(groupByName(output, "Bahamut").proxies, [GROUP.proxy]);
+  // WebRTC: provider nodes matched by protocol name, UDP-capable only.
+  const webrtc = groupByName(output, GROUP.webrtc);
+  assert.deepEqual(webrtc.use, ["p1", "p2"]);
+  assert.match(webrtc.filter, /hysteria2/);
+  assert.match(webrtc.filter, /reality/);
+  assert.match(webrtc["exclude-filter"], /anytls/);
+  assert.match(webrtc["exclude-filter"], /xhttp/);
+  assert.equal(webrtc["empty-fallback"], "REJECT");
+  // Leak guards still point at WebRTC.
+  assert(output.rules.includes(`RULE-SET,RS_STUN,${GROUP.webrtc}`));
+  assert.deepEqual(output.rules, buildRules(true));
+}
+
+// Two declared regions: only those region groups are generated, and
+// WebRTC/APNs default by egress preference, never bucketing order (CN).
+{
+  const output = main({
+    proxies: [],
+    "stele-regions": ["CN", "US"],
+    "proxy-providers": { p1: { type: "http", url: "https://example.com/p1.yaml" } },
+  });
+  assert(groupByName(output, "CN"));
+  assert(groupByName(output, "US"));
+  for (const region of ["JP", "SG", "Other"]) {
+    assert.equal(groupByName(output, region), undefined, `no ${region} group`);
+  }
+  assert.deepEqual(groupByName(output, GROUP.webrtc).proxies, ["US", "CN"]);
+  assert.deepEqual(groupByName(output, GROUP.apnsFallback).proxies, [
+    "US", "CN", "DIRECT",
+  ]);
+  assert.equal(groupByName(output, GROUP.proxy).proxies[0], "US");
+}
+
+// Undeclared provider mode is unchanged: every region group is emitted,
+// but WebRTC still defaults to the preferred egress, not CN.
+{
+  const output = main({
+    proxies: [],
+    "proxy-providers": { p1: { type: "http", url: "https://example.com/p1.yaml" } },
+  });
+  for (const region of ["CN", "US", "JP", "SG", "Other"]) {
+    assert(groupByName(output, region), `${region} group missing`);
+  }
+  assert.deepEqual(groupByName(output, GROUP.webrtc).proxies, [
+    "US", "JP", "SG", "CN", "Other",
+  ]);
+}
+
+// Invalid declarations fail loudly instead of silently reshaping groups.
+{
+  const providers = { p1: { type: "http", url: "https://example.com/p1.yaml" } };
+  assert.throws(
+    () => main({ proxies: [], "stele-regions": "US", "proxy-providers": providers }),
+    /stele-regions must be a non-empty list/,
+  );
+  assert.throws(
+    () => main({ proxies: [], "stele-regions": [], "proxy-providers": providers }),
+    /stele-regions must be a non-empty list/,
+  );
+  assert.throws(
+    () => main({ proxies: [], "stele-regions": ["EU"], "proxy-providers": providers }),
+    /stele-regions\[0\] must be one of/,
+  );
+  assert.throws(
+    () => main({ proxies: [], "stele-regions": ["US", "US"], "proxy-providers": providers }),
+    /must not repeat a region/,
+  );
 }
 
 console.log("Stele tests passed");
