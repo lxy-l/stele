@@ -241,9 +241,9 @@ const REGION_LOCKED_SERVICES = new Set(["Bahamut", "BiliIntl"]);
 // filtered by protocol name, following the inline lane's protocol split
 // (streaming Reality/Hysteria2, interactive AnyTLS/Reality, WebRTC UDP
 // protocols only). No intermediate groups: what a group shows is the nodes
-// themselves, in provider order, so defaults land on the first provider's
-// first matching node (with Scribe's Reality-first rendering, the first
-// machine's Reality node) instead of the inline lane's AnyTLS preference.
+// themselves, in provider order. Service groups default to Proxy, so a
+// service follows whatever Proxy selects until a node is pinned manually;
+// DIRECT, where a service offers it, stays as the last member.
 //
 // Member order needs care: mihomo puts a group's `proxies` members before
 // its `use` provider nodes, so a plain [Proxy, DIRECT] tail would become
@@ -814,37 +814,21 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map(), options =
   };
 
   // Single-declared-region provider mode: each service group lists the
-  // providers' nodes of its lane protocols directly, with Proxy (and
-  // DIRECT where the service offers it) pinned around them. Streaming
-  // and Steam bulk default to the first Reality/Hysteria2 node in
-  // provider order; interactive groups list AnyTLS/Reality nodes;
-  // DIRECT-first services keep DIRECT first. Region-locked services
-  // have no other region to prefer, so they list nodes like the rest.
+  // providers' nodes of its lane protocols directly, but defaults to
+  // Proxy -- pinned first by its anchored filter pattern -- so every
+  // service follows Proxy's selection until a node is pinned manually.
+  // DIRECT, where the service offers it, is pinned last; no service
+  // defaults to DIRECT in this mode, Microsoft included. Streaming and
+  // Steam list Reality/Hysteria2 nodes, interactive groups list
+  // AnyTLS/Reality nodes. Region-locked services have no other region
+  // to prefer, so they list nodes like the rest.
   const providerServiceGroup = (service) => {
     const direct = service.targets.includes("DIRECT") ? ["DIRECT"] : [];
-    if (service.name === "Steam") {
-      return providerNodeGroup(service.name, {
-        protocols: ["reality", "hysteria2"],
-        before: ["DIRECT"],
-        after: [GROUP.proxy],
-      });
-    }
-    if (STREAMING_SERVICES.has(service.name)) {
-      return providerNodeGroup(service.name, {
-        protocols: ["reality", "hysteria2"],
-        after: [GROUP.proxy, ...direct],
-      });
-    }
-    if (service.targets[0] === "DIRECT") {
-      return providerNodeGroup(service.name, {
-        protocols: ["anytls", "reality"],
-        before: ["DIRECT"],
-        after: [GROUP.proxy],
-      });
-    }
+    const bulk = service.name === "Steam" || STREAMING_SERVICES.has(service.name);
     return providerNodeGroup(service.name, {
-      protocols: ["anytls", "reality"],
-      after: [GROUP.proxy, ...direct],
+      protocols: bulk ? ["reality", "hysteria2"] : ["anytls", "reality"],
+      before: [GROUP.proxy],
+      after: direct,
     });
   };
 
