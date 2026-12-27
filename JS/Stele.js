@@ -235,6 +235,43 @@ const STREAMING_SERVICES = new Set([
 // are only appended as manual options.
 const REGION_LOCKED_SERVICES = new Set(["Bahamut", "BiliIntl"]);
 
+// Single-declared-region provider mode mirrors the inline lane with hidden
+// per-protocol groups: provider nodes are invisible here, so each lane class
+// becomes a select group over the providers filtered by protocol name, and
+// Proxy/service groups reference those groups in lane order. That keeps the
+// defaults identical to inline lane mode (Proxy falls back AnyTLS first,
+// streaming defaults to Reality) even though a single use+filter list would
+// order nodes by provider position (Reality first). Classification priority
+// mirrors classifyProtocol: AnyTLS, then Hysteria2, then XHTTP, then
+// Reality -- a name mentioning several protocols lands in exactly one lane.
+const PROVIDER_LANE_CLASSES = Object.freeze([
+  { id: "anytls", label: "AnyTLS", pattern: "anytls", exclude: [] },
+  {
+    id: "reality",
+    label: "Reality",
+    pattern: "reality",
+    exclude: ["anytls", "hysteria2", "hy2", "xhttp"],
+  },
+  {
+    id: "hysteria2",
+    label: "Hysteria2",
+    pattern: "(?:hysteria2|hy2)",
+    exclude: ["anytls"],
+  },
+  {
+    id: "xhttp",
+    label: "XHTTP",
+    pattern: "xhttp",
+    exclude: ["anytls", "hysteria2", "hy2"],
+  },
+  {
+    id: "other",
+    label: "Other",
+    pattern: ".*",
+    exclude: ["anytls", "hysteria2", "hy2", "xhttp", "reality"],
+  },
+]);
+
 const BUILTIN_OUTBOUNDS = new Set([
   "DIRECT",
   "REJECT",
@@ -307,7 +344,8 @@ function main(config) {
     : new Map();
   // A single declared region over providers needs no region group at all:
   // it would only forward to the same provider nodes Proxy already lists.
-  // Proxy/WebRTC use the providers directly instead (buildGeneratedGroups).
+  // Proxy becomes the protocol lane over hidden per-protocol provider
+  // groups instead (buildGeneratedGroups).
   const singleDeclaredRegion = declaredRegions?.length === 1
     && providerNames.length > 0
     ? declaredRegions[0]
@@ -339,7 +377,7 @@ function main(config) {
   fixed["rule-providers"] = buildRuleProviders();
   // The STUN guard rules point at WebRTC, which exists whenever region
   // groups do -- and also in single-declared-region provider mode, where
-  // WebRTC uses the providers directly.
+  // WebRTC references the UDP-capable lane groups.
   fixed.rules = buildRules(
     regionGroups.length > 0 || Boolean(singleDeclaredRegion),
     customRules,
@@ -563,6 +601,35 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map(), options =
   const singleLane = Boolean(lane) && availableRegions.length === 1;
   const laneRef = singleLane ? GROUP.proxy : lane?.region;
 
+  // Hidden lane groups for single-declared-region provider mode, keyed by
+  // protocol class. Names avoid the node namespace (US-AnyTLS is a node):
+  // a generated group sharing a provider node's name would collide in the
+  // core's single outbound namespace.
+  const providerLane = singleDeclaredRegion
+    ? Object.fromEntries(PROVIDER_LANE_CLASSES.map((laneClass) => [
+      laneClass.id,
+      `Lane-${laneClass.label}`,
+    ]))
+    : null;
+  const providerLaneOrdered = providerLane
+    ? PROTOCOL_LANE_ORDER.map((protocolClass) => providerLane[protocolClass])
+    : [];
+  const providerLaneGroups = providerLane
+    ? PROVIDER_LANE_CLASSES.map((laneClass) => ({
+      name: providerLane[laneClass.id],
+      type: "select",
+      use: [...providerNames],
+      filter: `(?i)${laneClass.pattern}`,
+      "exclude-filter": `(?i)(?:${[...laneClass.exclude, INFO_NODE_RE.source].join("|")})`,
+      // A protocol the providers do not carry stays an empty REJECT
+      // bucket: fallback lanes skip it on health check, and selecting it
+      // manually fails closed instead of leaking direct.
+      "empty-fallback": "REJECT",
+      hidden: true,
+      icon: icon(singleDeclaredRegion),
+    }))
+    : [];
+
   // Targets this builder may emit in lane mode. Lists are filtered against
   // it so a construction mistake drops a target instead of emitting a
   // dangling reference; validateGroupReferences remains the hard check.
@@ -572,6 +639,7 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map(), options =
     GROUP.proxy,
     GROUP.apnsFallback,
     ...(lane ? lane.ordered : []),
+    ...providerLaneOrdered,
   ]);
   const known = (targets) => dedupe(targets)
     .filter((target) => knownTargets.has(target));
@@ -580,17 +648,23 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map(), options =
 
   const proxyGroup = singleDeclaredRegion
     ? {
-      // Single declared region over providers: Proxy lists the provider
-      // nodes directly; a lone region group would duplicate it. Info/ad
-      // entries are excluded the same way region filters exclude them.
-      // No DIRECT member: global direct lives on Final, as in lane mode.
+      // Single declared region over providers: Proxy is the protocol lane
+      // itself, a fallback over the hidden lane groups in daily preference
+      // order (AnyTLS first), exactly like single-lane inline mode. Each
+      // lane group selects among the providers' nodes of that protocol, so
+      // switching machine is a selection inside the lane group. No DIRECT
+      // member: global direct lives on Final, as in lane mode.
       name: GROUP.proxy,
-      type: "select",
-      // Inline nodes (mixed profile) stay selectable alongside providers.
-      ...(inlineNames.length > 0 ? { proxies: [...inlineNames] } : {}),
-      use: [...providerNames],
-      "exclude-filter": `(?i)(?:${INFO_NODE_RE.source})`,
-      "empty-fallback": "REJECT",
+      type: "fallback",
+      proxies: [
+        ...providerLaneOrdered,
+        // Inline nodes (mixed profile) stay reachable after the lane.
+        ...inlineNames,
+      ],
+      url: SETTINGS.testUrl,
+      interval: SETTINGS.testInterval,
+      timeout: SETTINGS.testTimeout,
+      lazy: true,
       icon: icon(GROUP.proxy),
     }
     : singleLane
@@ -643,7 +717,13 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map(), options =
   // Reality's independent connections first, then the rest of the lane,
   // then the usual non-mainland region order.
   const apnsTargets = singleDeclaredRegion
-    ? [GROUP.proxy, "DIRECT"]
+    ? known([
+      providerLane.reality,
+      providerLane.anytls,
+      providerLane.hysteria2,
+      providerLane.xhttp,
+      "DIRECT",
+    ])
     : lane
     ? known([
       lane.byClass.reality,
@@ -693,12 +773,28 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map(), options =
 
   const serviceProxies = (service) => {
     if (singleDeclaredRegion) {
-      // No region groups exist to pin through; region targets collapse
-      // onto Proxy, keeping DIRECT exactly where the service put it
-      // (default-direct services stay default-direct).
-      return dedupe(service.targets.map(
-        (target) => (REGION_ORDER.includes(target) ? GROUP.proxy : target),
-      ));
+      // Mirror single-lane inline mode with lane groups in place of lane
+      // nodes: streaming defaults to the Reality lane, Steam keeps its
+      // DIRECT-first default, interactive services follow Proxy (the
+      // AnyTLS-first fallback lane) with every lane group listed for
+      // per-service pinning. Region-locked services have no other region
+      // to prefer, so they follow Proxy like the rest.
+      const direct = service.targets.includes("DIRECT") ? ["DIRECT"] : [];
+      const { anytls, reality, hysteria2, xhttp, other } = providerLane;
+      if (service.name === "Steam") {
+        return known([
+          "DIRECT", reality, hysteria2, GROUP.proxy, anytls, xhttp, other,
+        ]);
+      }
+      if (STREAMING_SERVICES.has(service.name)) {
+        return known([
+          reality, hysteria2, GROUP.proxy, anytls, xhttp, other, ...direct,
+        ]);
+      }
+      if (service.targets[0] === "DIRECT") {
+        return known(["DIRECT", GROUP.proxy, ...providerLaneOrdered]);
+      }
+      return known([GROUP.proxy, ...providerLaneOrdered, ...direct]);
     }
     if (!lane) {
       return filterTargets([...service.targets, "CN"], availableSet);
@@ -775,17 +871,17 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map(), options =
     : [];
   const webrtcGroup = singleDeclaredRegion
     ? {
-      // Provider nodes are invisible here, so UDP capability is matched
-      // by protocol name: Hysteria2 (native UDP) and Reality (UDP over
-      // the VLESS connection) qualify; AnyTLS/XHTTP names are excluded
-      // even if a node name mentions both. Empty means REJECT, never
-      // DIRECT -- STUN must not leak the real public IP.
+      // UDP-capable lane groups only, in inline lane order (Hysteria2
+      // native UDP first, then Reality/XHTTP encapsulation). AnyTLS is
+      // absent -- the lane would hand UDP to a TCP session -- and DIRECT
+      // never appears: STUN must not leak the real public IP.
       name: GROUP.webrtc,
       type: "select",
-      use: [...providerNames],
-      filter: "(?i)(?:hysteria2|hy2|reality)",
-      "exclude-filter": `(?i)(?:anytls|xhttp|${INFO_NODE_RE.source})`,
-      "empty-fallback": "REJECT",
+      proxies: known([
+        providerLane.hysteria2,
+        providerLane.reality,
+        providerLane.xhttp,
+      ]),
       icon: icon(GROUP.webrtc),
     }
     : regionGroups.length > 0
@@ -810,6 +906,7 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map(), options =
     proxyGroup,
     finalGroup,
     ...(singleLane ? [] : regionGroups),
+    ...providerLaneGroups,
     apnsFallback,
     applePush,
     ...services,
@@ -962,7 +1059,8 @@ function ruleTarget(segments) {
 // states which regions the proxy-providers actually populate, since the
 // script cannot enumerate provider nodes. Declared regions are the only
 // region groups generated; a single declared region over providers drops
-// the region group entirely (Proxy uses the providers directly). Absent
+// the region group entirely (Proxy becomes the protocol lane over
+// hidden per-protocol provider groups). Absent
 // means undeclared: every region group is emitted, as before.
 function readDeclaredRegions(config) {
   const value = config["stele-regions"];
