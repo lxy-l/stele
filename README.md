@@ -233,11 +233,15 @@ stele-regions: [US]
 ```
 
 Only the declared region groups are generated. A single declared region
-drops the region group entirely: `Proxy` lists the provider nodes directly,
-service groups target `Proxy`, and `WebRTC` uses the providers with a
-protocol-name filter that keeps only UDP-capable nodes (Hysteria2/Reality).
-The field is validated and removed before the core sees it, like
-`stele-rules`.
+drops the region group entirely and mirrors the inline protocol lane:
+hidden `Lane-AnyTLS`/`Lane-Reality`/`Lane-Hysteria2`/`Lane-XHTTP`/
+`Lane-Other` groups bucket the provider nodes by protocol name, `Proxy`
+becomes the AnyTLS-first fallback lane over them, streaming groups default
+to the Reality lane, and `WebRTC` lists only the UDP-capable lanes. This
+assumes protocol names appear in node names (e.g. `US-Reality`,
+`US-AnyTLS-LC`); a protocol no provider carries stays an empty REJECT
+bucket that fallback lanes skip. The field is validated and removed before
+the core sees it, like `stele-rules`.
 
 ### What it leaves alone
 

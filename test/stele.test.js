@@ -769,6 +769,7 @@ function laneNodes(prefix = "🇺🇸 US") {
   assert.equal(groupByName(output, "US").type, "url-test");
   assert.equal(groupByName(output, "JP").type, "fallback");
   assert.equal(groupByName(output, GROUP.proxy).proxies[0], "US");
+  assert.equal(groupByName(output, "Lane-AnyTLS"), undefined, "no lane groups with two regions");
   assert.equal(groupByName(output, "YouTube").proxies[0], GROUP.proxy);
   assert(!groupByName(output, "YouTube").proxies.includes("🇯🇵 JP-Reality"));
 }
@@ -847,8 +848,10 @@ function laneNodes(prefix = "🇺🇸 US") {
 }
 
 // stele-regions: a shell profile over providers declares which regions
-// the providers populate. Single region drops the region group entirely:
-// Proxy and WebRTC use the providers directly.
+// the providers populate. Single region drops the region group entirely
+// and mirrors the inline protocol lane with hidden per-protocol groups:
+// Proxy is the AnyTLS-first fallback lane, streaming defaults to the
+// Reality lane, WebRTC lists only UDP-capable lanes.
 {
   const output = main({
     proxies: [],
@@ -862,31 +865,68 @@ function laneNodes(prefix = "🇺🇸 US") {
   for (const region of ["CN", "US", "JP", "SG", "Other"]) {
     assert.equal(groupByName(output, region), undefined, `no ${region} group`);
   }
+  // Hidden lane groups bucket provider nodes by protocol name.
+  const laneNames = [
+    "Lane-AnyTLS", "Lane-Reality", "Lane-Hysteria2", "Lane-XHTTP", "Lane-Other",
+  ];
+  for (const name of laneNames) {
+    const laneGroup = groupByName(output, name);
+    assert(laneGroup, `${name} missing`);
+    assert.equal(laneGroup.type, "select");
+    assert.equal(laneGroup.hidden, true);
+    assert.deepEqual(laneGroup.use, ["p1", "p2"]);
+    assert.equal(laneGroup["empty-fallback"], "REJECT");
+    assert.match(laneGroup.filter, /^\(\?i\)/);
+    assert.match(laneGroup["exclude-filter"], /traffic/);
+  }
+  assert.match(groupByName(output, "Lane-AnyTLS").filter, /anytls/);
+  assert.match(groupByName(output, "Lane-Reality")["exclude-filter"], /xhttp/);
+  assert.match(groupByName(output, "Lane-Hysteria2").filter, /hysteria2\|hy2/);
+  assert.match(groupByName(output, "Lane-Other")["exclude-filter"], /reality/);
+  // Proxy is the fallback lane in daily preference order, AnyTLS first --
+  // the same default as inline single-lane mode.
   const proxyGroup = groupByName(output, GROUP.proxy);
-  assert.equal(proxyGroup.type, "select");
-  assert.deepEqual(proxyGroup.use, ["p1", "p2"]);
-  assert.equal(proxyGroup.proxies, undefined);
-  assert.equal(proxyGroup["empty-fallback"], "REJECT");
+  assert.equal(proxyGroup.type, "fallback");
+  assert.deepEqual(proxyGroup.proxies, laneNames);
+  assert.equal(proxyGroup.use, undefined);
   assert.deepEqual(groupByName(output, GROUP.final).proxies, [GROUP.proxy, "DIRECT"]);
   const apns = groupByName(output, GROUP.apnsFallback);
   assert.equal(apns.type, "fallback");
-  assert.deepEqual(apns.proxies, [GROUP.proxy, "DIRECT"]);
+  assert.deepEqual(apns.proxies, [
+    "Lane-Reality", "Lane-AnyTLS", "Lane-Hysteria2", "Lane-XHTTP", "DIRECT",
+  ]);
   assert.deepEqual(groupByName(output, GROUP.applePush).proxies, [
     GROUP.apnsFallback, GROUP.proxy, "DIRECT",
   ]);
-  // Region targets collapse onto Proxy; DIRECT keeps its slot.
-  assert.deepEqual(groupByName(output, "OpenAI").proxies, [GROUP.proxy]);
-  assert.deepEqual(groupByName(output, "Apple").proxies, ["DIRECT", GROUP.proxy]);
-  assert.deepEqual(groupByName(output, "Emby").proxies, [GROUP.proxy, "DIRECT"]);
-  assert.deepEqual(groupByName(output, "Bahamut").proxies, [GROUP.proxy]);
-  // WebRTC: provider nodes matched by protocol name, UDP-capable only.
+  // Service groups mirror inline lane defaults: streaming pins the
+  // Reality lane, interactive services follow Proxy, DIRECT-first
+  // services stay DIRECT-first, Steam keeps DIRECT then bulk lanes.
+  assert.deepEqual(groupByName(output, "YouTube").proxies, [
+    "Lane-Reality", "Lane-Hysteria2", GROUP.proxy,
+    "Lane-AnyTLS", "Lane-XHTTP", "Lane-Other",
+  ]);
+  assert.deepEqual(groupByName(output, "Emby").proxies, [
+    "Lane-Reality", "Lane-Hysteria2", GROUP.proxy,
+    "Lane-AnyTLS", "Lane-XHTTP", "Lane-Other", "DIRECT",
+  ]);
+  assert.deepEqual(groupByName(output, "OpenAI").proxies, [
+    GROUP.proxy, ...laneNames,
+  ]);
+  assert.deepEqual(groupByName(output, "Apple").proxies, [
+    "DIRECT", GROUP.proxy, ...laneNames,
+  ]);
+  assert.deepEqual(groupByName(output, "Steam").proxies, [
+    "DIRECT", "Lane-Reality", "Lane-Hysteria2", GROUP.proxy,
+    "Lane-AnyTLS", "Lane-XHTTP", "Lane-Other",
+  ]);
+  assert.deepEqual(groupByName(output, "Bahamut").proxies, [
+    GROUP.proxy, ...laneNames,
+  ]);
+  // WebRTC: UDP-capable lanes only, Hysteria2 first, never DIRECT.
   const webrtc = groupByName(output, GROUP.webrtc);
-  assert.deepEqual(webrtc.use, ["p1", "p2"]);
-  assert.match(webrtc.filter, /hysteria2/);
-  assert.match(webrtc.filter, /reality/);
-  assert.match(webrtc["exclude-filter"], /anytls/);
-  assert.match(webrtc["exclude-filter"], /xhttp/);
-  assert.equal(webrtc["empty-fallback"], "REJECT");
+  assert.deepEqual(webrtc.proxies, [
+    "Lane-Hysteria2", "Lane-Reality", "Lane-XHTTP",
+  ]);
   // Leak guards still point at WebRTC.
   assert(output.rules.includes(`RULE-SET,RS_STUN,${GROUP.webrtc}`));
   assert.deepEqual(output.rules, buildRules(true));
@@ -910,6 +950,7 @@ function laneNodes(prefix = "🇺🇸 US") {
     "US", "CN", "DIRECT",
   ]);
   assert.equal(groupByName(output, GROUP.proxy).proxies[0], "US");
+  assert.equal(groupByName(output, "Lane-AnyTLS"), undefined, "no lane groups with two regions");
 }
 
 // Undeclared provider mode is unchanged: every region group is emitted,
@@ -925,6 +966,7 @@ function laneNodes(prefix = "🇺🇸 US") {
   assert.deepEqual(groupByName(output, GROUP.webrtc).proxies, [
     "US", "JP", "SG", "CN", "Other",
   ]);
+  assert.equal(groupByName(output, "Lane-AnyTLS"), undefined, "no lane groups when undeclared");
 }
 
 // Invalid declarations fail loudly instead of silently reshaping groups.
