@@ -5,7 +5,10 @@
 //          top-level `stele-rules` list (e.g. from a Clash Verge Merge
 //          extension, which runs before the script) are preserved: they are
 //          inserted after the leak guards and before service routing, and
-//          the field is removed so it never reaches the core. Rules added
+//          the field is removed so it never reaches the core. A top-level
+//          `stele-regions` list likewise declares which regions the
+//          proxy-providers populate (provider nodes are invisible here);
+//          it is removed from the output the same way. Rules added
 //          through Verge's Edit Rules UI cannot be preserved this way --
 //          Verge applies them before the script, merged into the
 //          subscription rules, where they are indistinguishable from them.
@@ -86,6 +89,12 @@ const AD_ALLOWLIST = Object.freeze([
 
 
 const REGION_ORDER = Object.freeze(["CN", "US", "JP", "SG", "Other"]);
+
+// Default egress preference when a group lists region groups: non-mainland
+// first. REGION_ORDER is bucketing/filter order (first-match-wins), not a
+// preference order -- using it for group members would default WebRTC to
+// the CN group, which in provider mode may be an empty REJECT fallback.
+const REGION_PREFERENCE = Object.freeze(["US", "JP", "SG", "CN", "Other"]);
 
 // APNs egress order for the fallback group: non-mainland exits first. Since
 // ~2026-05, mainland-China APNs selectively fails to deliver pushes for some
@@ -244,9 +253,11 @@ function main(config) {
   );
 
   const customRules = readCustomRules(config);
+  const declaredRegions = readDeclaredRegions(config);
 
   const fixed = { ...config };
   delete fixed["stele-rules"];
+  delete fixed["stele-regions"];
   fixed.mode = "rule";
   fixed.profile = isPlainObject(config.profile) ? { ...config.profile } : {};
   if (fixed.profile["store-selected"] === undefined) {
@@ -268,9 +279,10 @@ function main(config) {
   // emitting empty groups, which mihomo refuses to load and which would leave
   // the device without a working profile at all.
   if (usableNames.length === 0 && providerNames.length === 0) {
-    if (!("stele-rules" in config)) return config;
+    if (!("stele-rules" in config) && !("stele-regions" in config)) return config;
     const untouched = { ...config };
     delete untouched["stele-rules"];
+    delete untouched["stele-regions"];
     return untouched;
   }
 
@@ -293,13 +305,27 @@ function main(config) {
   const protocolLanes = providerNames.length === 0
     ? detectProtocolLanes(usableNames, proxyByName)
     : new Map();
-  const regionGroups = buildRegionGroups(
-    usableNames,
+  // A single declared region over providers needs no region group at all:
+  // it would only forward to the same provider nodes Proxy already lists.
+  // Proxy/WebRTC use the providers directly instead (buildGeneratedGroups).
+  const singleDeclaredRegion = declaredRegions?.length === 1
+    && providerNames.length > 0
+    ? declaredRegions[0]
+    : null;
+  const regionGroups = singleDeclaredRegion
+    ? []
+    : buildRegionGroups(
+      usableNames,
+      providerNames,
+      filters,
+      protocolLanes,
+      declaredRegions,
+    );
+  const generatedGroups = buildGeneratedGroups(regionGroups, protocolLanes, {
     providerNames,
-    filters,
-    protocolLanes,
-  );
-  const generatedGroups = buildGeneratedGroups(regionGroups, protocolLanes);
+    singleDeclaredRegion,
+    inlineNames: usableNames,
+  });
 
   validateGeneratedNames({
     proxyNames,
@@ -311,7 +337,13 @@ function main(config) {
   fixed.proxies = proxies;
   fixed["proxy-groups"] = [...preservedGroups, ...generatedGroups];
   fixed["rule-providers"] = buildRuleProviders();
-  fixed.rules = buildRules(regionGroups.length > 0, customRules);
+  // The STUN guard rules point at WebRTC, which exists whenever region
+  // groups do -- and also in single-declared-region provider mode, where
+  // WebRTC uses the providers directly.
+  fixed.rules = buildRules(
+    regionGroups.length > 0 || Boolean(singleDeclaredRegion),
+    customRules,
+  );
 
   validateDialerProxyReferences(proxies, fixed["proxy-groups"], proxyNames);
   validateGroupReferences(fixed["proxy-groups"], proxyNames, config["proxy-providers"], preservedGroups);
@@ -397,14 +429,27 @@ function detectProtocolLanes(proxyNames, proxyByName) {
   return lanes;
 }
 
-function buildRegionGroups(proxyNames, providerNames, filters, protocolLanes = new Map()) {
+function buildRegionGroups(
+  proxyNames,
+  providerNames,
+  filters,
+  protocolLanes = new Map(),
+  declaredRegions = null,
+) {
   const buckets = bucketByRegion(proxyNames);
+  // A stele-regions declaration is the profile author stating which
+  // regions the providers actually populate; undeclared regions get no
+  // group instead of an empty placeholder. Bucketing order stays
+  // REGION_ORDER so filter exclusion semantics do not change.
+  const regions = declaredRegions
+    ? REGION_ORDER.filter((name) => declaredRegions.includes(name))
+    : REGION_ORDER;
 
-  return REGION_ORDER.flatMap((name) => {
+  return regions.flatMap((name) => {
     const members = buckets[name];
     if (filters) {
-      // Provider nodes cannot be enumerated here, so every region group is
-      // emitted and mihomo's filter decides membership at load time.
+      // Provider nodes cannot be enumerated here, so each region group in
+      // scope is emitted and mihomo's filter decides membership at load.
       return [makeProviderRegionGroup(name, members, providerNames, filters[name])];
     }
     if (members.length === 0) return [];
@@ -493,7 +538,12 @@ function makeRegionGroup(name, proxies, lane) {
   };
 }
 
-function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
+function buildGeneratedGroups(regionGroups, protocolLanes = new Map(), options = {}) {
+  const {
+    providerNames = [],
+    singleDeclaredRegion = null,
+    inlineNames = [],
+  } = options;
   const availableRegions = regionGroups.map((group) => group.name);
   const availableSet = new Set(availableRegions);
 
@@ -528,7 +578,22 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
   const otherRegions = (order) => order
     .filter((region) => region !== lane?.region && availableSet.has(region));
 
-  const proxyGroup = singleLane
+  const proxyGroup = singleDeclaredRegion
+    ? {
+      // Single declared region over providers: Proxy lists the provider
+      // nodes directly; a lone region group would duplicate it. Info/ad
+      // entries are excluded the same way region filters exclude them.
+      // No DIRECT member: global direct lives on Final, as in lane mode.
+      name: GROUP.proxy,
+      type: "select",
+      // Inline nodes (mixed profile) stay selectable alongside providers.
+      ...(inlineNames.length > 0 ? { proxies: [...inlineNames] } : {}),
+      use: [...providerNames],
+      "exclude-filter": `(?i)(?:${INFO_NODE_RE.source})`,
+      "empty-fallback": "REJECT",
+      icon: icon(GROUP.proxy),
+    }
+    : singleLane
     ? {
       // No DIRECT in the fallback chain: nodes all dead must not silently
       // fall through to direct egress. Global direct lives on Final and
@@ -559,7 +624,9 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
   const finalGroup = {
     name: GROUP.final,
     type: "select",
-    proxies: lane
+    proxies: singleDeclaredRegion
+      ? [GROUP.proxy, "DIRECT"]
+      : lane
       ? known([
         GROUP.proxy,
         laneRef,
@@ -575,7 +642,9 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
   // Push wants reliability, not the daily lane's small-request preference:
   // Reality's independent connections first, then the rest of the lane,
   // then the usual non-mainland region order.
-  const apnsTargets = lane
+  const apnsTargets = singleDeclaredRegion
+    ? [GROUP.proxy, "DIRECT"]
+    : lane
     ? known([
       lane.byClass.reality,
       lane.byClass.anytls,
@@ -623,6 +692,14 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
   };
 
   const serviceProxies = (service) => {
+    if (singleDeclaredRegion) {
+      // No region groups exist to pin through; region targets collapse
+      // onto Proxy, keeping DIRECT exactly where the service put it
+      // (default-direct services stay default-direct).
+      return dedupe(service.targets.map(
+        (target) => (REGION_ORDER.includes(target) ? GROUP.proxy : target),
+      ));
+    }
     if (!lane) {
       return filterTargets([...service.targets, "CN"], availableSet);
     }
@@ -696,18 +773,35 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map()) {
         && lane.udpCapable[protocolClass])
       .map((protocolClass) => lane.byClass[protocolClass])
     : [];
-  const webrtcGroup = regionGroups.length > 0
+  const webrtcGroup = singleDeclaredRegion
+    ? {
+      // Provider nodes are invisible here, so UDP capability is matched
+      // by protocol name: Hysteria2 (native UDP) and Reality (UDP over
+      // the VLESS connection) qualify; AnyTLS/XHTTP names are excluded
+      // even if a node name mentions both. Empty means REJECT, never
+      // DIRECT -- STUN must not leak the real public IP.
+      name: GROUP.webrtc,
+      type: "select",
+      use: [...providerNames],
+      filter: "(?i)(?:hysteria2|hy2|reality)",
+      "exclude-filter": `(?i)(?:anytls|xhttp|${INFO_NODE_RE.source})`,
+      "empty-fallback": "REJECT",
+      icon: icon(GROUP.webrtc),
+    }
+    : regionGroups.length > 0
     ? {
       name: GROUP.webrtc,
       type: "select",
       proxies: laneUdpNodes.length > 0
         ? known([
           ...laneUdpNodes,
-          ...availableRegions.filter((region) => region !== lane.region),
+          ...REGION_PREFERENCE.filter(
+            (region) => region !== lane.region && availableSet.has(region),
+          ),
         ])
         : singleLane
           ? [GROUP.proxy]
-          : regionGroups.map((group) => group.name),
+          : REGION_PREFERENCE.filter((region) => availableSet.has(region)),
       icon: icon(GROUP.webrtc),
     }
     : null;
@@ -862,6 +956,34 @@ function ruleTarget(segments) {
   return last.toLowerCase() === "no-resolve"
     ? segments[segments.length - 2]
     : last;
+}
+
+// Optional top-level `stele-regions: [US]` declaration: the profile author
+// states which regions the proxy-providers actually populate, since the
+// script cannot enumerate provider nodes. Declared regions are the only
+// region groups generated; a single declared region over providers drops
+// the region group entirely (Proxy uses the providers directly). Absent
+// means undeclared: every region group is emitted, as before.
+function readDeclaredRegions(config) {
+  const value = config["stele-regions"];
+  if (value === undefined) return null;
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error(
+      `stele-regions must be a non-empty list of region ids (${REGION_ORDER.join(", ")})`,
+    );
+  }
+  const declared = value.map((region, index) => {
+    if (typeof region !== "string" || !REGION_ORDER.includes(region.trim())) {
+      throw new Error(
+        `stele-regions[${index}] must be one of ${REGION_ORDER.join(", ")}: ${JSON.stringify(region)}`,
+      );
+    }
+    return region.trim();
+  });
+  if (new Set(declared).size !== declared.length) {
+    throw new Error(`stele-regions must not repeat a region: ${declared.join(", ")}`);
+  }
+  return declared;
 }
 
 function readCustomRules(config) {

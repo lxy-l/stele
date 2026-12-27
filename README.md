@@ -219,6 +219,26 @@ group), a node name, or a built-in outbound. `MATCH` and `SUB-RULE` are
 rejected. This works the same in any client whose merge layer runs before
 the script and passes unknown top-level fields through.
 
+### Declaring provider regions
+
+With `proxy-providers`, Stele cannot see the node names inside a provider,
+so by default it emits every region group (`CN`/`US`/`JP`/`SG`/`Other`) and
+lets the core's name filter sort nodes at load time; regions the provider
+does not populate stay as empty placeholders. If you know which regions
+your providers actually carry — a shell profile over your own servers, say
+— declare them under a top-level `stele-regions` list:
+
+```yaml
+stele-regions: [US]
+```
+
+Only the declared region groups are generated. A single declared region
+drops the region group entirely: `Proxy` lists the provider nodes directly,
+service groups target `Proxy`, and `WebRTC` uses the providers with a
+protocol-name filter that keeps only UDP-capable nodes (Hysteria2/Reality).
+The field is validated and removed before the core sees it, like
+`stele-rules`.
+
 ### What it leaves alone
 
 The script never rewrites `dns`, `tun`, `sniffer`, `listeners`, `controller` or
