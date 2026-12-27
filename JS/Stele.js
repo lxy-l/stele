@@ -817,18 +817,21 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map(), options =
   // providers' nodes of its lane protocols directly, but defaults to
   // Proxy -- pinned first by its anchored filter pattern -- so every
   // service follows Proxy's selection until a node is pinned manually.
-  // DIRECT, where the service offers it, is pinned last; no service
-  // defaults to DIRECT in this mode, Microsoft included. Streaming and
-  // Steam list Reality/Hysteria2 nodes, interactive groups list
-  // AnyTLS/Reality nodes. Region-locked services have no other region
-  // to prefer, so they list nodes like the rest.
+  // DIRECT, where the service offers it, is pinned last, Microsoft
+  // included. The one exception is Cloudflare CN, whose China-network
+  // domains are meant to egress directly: DIRECT is pinned first,
+  // then Proxy, then the protocol nodes. Streaming and Steam list
+  // Reality/Hysteria2 nodes, interactive groups list AnyTLS/Reality
+  // nodes. Region-locked services have no other region to prefer, so
+  // they list nodes like the rest.
   const providerServiceGroup = (service) => {
     const direct = service.targets.includes("DIRECT") ? ["DIRECT"] : [];
     const bulk = service.name === "Steam" || STREAMING_SERVICES.has(service.name);
+    const directFirst = service.name === "Cloudflare CN";
     return providerNodeGroup(service.name, {
       protocols: bulk ? ["reality", "hysteria2"] : ["anytls", "reality"],
-      before: [GROUP.proxy],
-      after: direct,
+      before: directFirst ? ["DIRECT", GROUP.proxy] : [GROUP.proxy],
+      after: directFirst ? [] : direct,
     });
   };
 

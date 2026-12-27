@@ -239,7 +239,9 @@ every provider filtered by protocol name (streaming Reality/Hysteria2,
 interactive AnyTLS/Reality, `WebRTC` UDP-capable protocols only), and
 Every service group defaults to `Proxy` (pinned first), then lists its
 protocol nodes in provider order, with `DIRECT` last where the service
-offers it — no service defaults to `DIRECT` in this mode. This assumes protocol names appear in node names
+offers it. The one exception is `Cloudflare CN`, which defaults to
+`DIRECT`, then `Proxy`, then its protocol nodes. This assumes protocol
+names appear in node names
 (e.g. `US-Reality`, `US-AnyTLS-LC`); a filter matching nothing fails
 closed via `empty-fallback: REJECT`. The field is validated and removed
 before the core sees it, like `stele-rules`.

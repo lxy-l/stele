@@ -895,8 +895,17 @@ function laneNodes(prefix = "🇺🇸 US") {
   ]);
   // Every service group defaults to Proxy (pinned first by its anchored
   // filter pattern), then its protocol nodes, DIRECT last where offered.
+  // Cloudflare CN is the exception: DIRECT first, then Proxy, then nodes.
   for (const service of SERVICE_DEFS) {
     const group = groupByName(output, service.name);
+    if (service.name === "Cloudflare CN") {
+      assert(
+        group.filter.startsWith("(?i)^DIRECT$`(?i)^Proxy$`"),
+        "Cloudflare CN defaults to DIRECT",
+      );
+      assert.deepEqual(group.proxies, ["DIRECT", GROUP.proxy]);
+      continue;
+    }
     assert(
       group.filter.startsWith("(?i)^Proxy$`"),
       `${service.name} defaults to Proxy`,
@@ -934,8 +943,9 @@ function laneNodes(prefix = "🇺🇸 US") {
     assert.deepEqual(group.proxies, [GROUP.proxy], `${name} members`);
   }
   // Formerly DIRECT-first services (Microsoft included) now default to
-  // Proxy too; DIRECT stays available as the last member.
-  for (const name of ["Apple", "Microsoft", "Cloudflare CN"]) {
+  // Proxy too; DIRECT stays available as the last member. Cloudflare CN
+  // keeps its DIRECT default (asserted in the loop above).
+  for (const name of ["Apple", "Microsoft"]) {
     const group = groupByName(output, name);
     assert.equal(
       group.filter,
@@ -944,6 +954,10 @@ function laneNodes(prefix = "🇺🇸 US") {
     );
     assert.deepEqual(group.proxies, [GROUP.proxy, "DIRECT"], `${name} members`);
   }
+  assert.equal(
+    groupByName(output, "Cloudflare CN").filter,
+    "(?i)^DIRECT$`(?i)^Proxy$`(?i)(?:anytls|reality)",
+  );
   // Steam: Proxy first, then bulk-protocol nodes, DIRECT last.
   const steam = groupByName(output, "Steam");
   assert.equal(
