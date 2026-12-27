@@ -1,4 +1,4 @@
-// Version: 2026.12.28.0057
+// Version: 2026.12.28.0206
 // Stele for Hako — routing-only post-merge override.
 //
 // Owns:    proxy-groups, rule-providers, rules. Custom rules supplied via a
@@ -238,9 +238,9 @@ const REGION_LOCKED_SERVICES = new Set(["Bahamut", "BiliIntl"]);
 
 // Single-declared-region provider mode lists provider nodes directly in
 // each group: Proxy uses every provider, service groups use every provider
-// filtered by protocol name, following the inline lane's protocol split
-// (streaming Reality/Hysteria2, interactive AnyTLS/Reality, WebRTC UDP
-// protocols only). No intermediate groups: what a group shows is the nodes
+// filtered by protocol name (every service group lists all protocols
+// for per-service control; WebRTC lists UDP protocols only). No
+// intermediate groups: what a group shows is the nodes
 // themselves, in provider order. Service groups default to Proxy, so a
 // service follows whatever Proxy selects until a node is pinned manually;
 // DIRECT, where a service offers it, stays as the last member.
@@ -864,18 +864,18 @@ function buildGeneratedGroups(regionGroups, protocolLanes = new Map(), options =
   // Proxy -- pinned first by its anchored filter pattern -- so every
   // service follows Proxy's selection until a node is pinned manually.
   // DIRECT, where the service offers it, is pinned last, Microsoft
-  // included. The one exception is Cloudflare CN, whose China-network
+  // included. The exceptions are Apple and Cloudflare CN, whose
   // domains are meant to egress directly: DIRECT is pinned first,
-  // then Proxy, then the protocol nodes. Streaming and Steam list
-  // Reality/Hysteria2 nodes, interactive groups list AnyTLS/Reality
-  // nodes. Region-locked services have no other region to prefer, so
-  // they list nodes like the rest.
+  // then Proxy, then the protocol nodes. Every service group lists
+  // all protocol nodes (AnyTLS/Reality/Hysteria2/XHTTP) so each
+  // service's node stays manually controllable; the default still
+  // follows Proxy. Region-locked services have no other region to
+  // prefer, so they list nodes like the rest.
   const providerServiceGroup = (service) => {
     const direct = service.targets.includes("DIRECT") ? ["DIRECT"] : [];
-    const bulk = service.name === "Steam" || STREAMING_SERVICES.has(service.name);
-    const directFirst = service.name === "Cloudflare CN";
+    const directFirst = service.name === "Apple" || service.name === "Cloudflare CN";
     return providerNodeGroup(service.name, {
-      protocols: bulk ? ["reality", "hysteria2"] : ["anytls", "reality"],
+      protocols: ["anytls", "reality", "hysteria2", "xhttp"],
       before: directFirst ? ["DIRECT", GROUP.proxy] : [GROUP.proxy],
       after: directFirst ? [] : direct,
     });
