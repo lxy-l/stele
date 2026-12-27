@@ -237,9 +237,9 @@ drops the region group entirely and lists the provider nodes directly in
 each group: `Proxy` uses every provider unfiltered, service groups use
 every provider filtered by protocol name (streaming Reality/Hysteria2,
 interactive AnyTLS/Reality, `WebRTC` UDP-capable protocols only), and
-`Proxy`/`DIRECT` stay available as pinned members around the node list.
-Nodes appear in provider order, so defaults land on the first provider's
-first matching node. This assumes protocol names appear in node names
+Every service group defaults to `Proxy` (pinned first), then lists its
+protocol nodes in provider order, with `DIRECT` last where the service
+offers it — no service defaults to `DIRECT` in this mode. This assumes protocol names appear in node names
 (e.g. `US-Reality`, `US-AnyTLS-LC`); a filter matching nothing fails
 closed via `empty-fallback: REJECT`. The field is validated and removed
 before the core sees it, like `stele-rules`.
